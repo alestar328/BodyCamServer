@@ -71,6 +71,12 @@ object ChunkedUploader {
     private const val TUS_VERSION = "1.0.0"
     private const val OFFSET_CONTENT_TYPE = "application/offset+octet-stream"
 
+    /** 401/403 sin `code`: credencial rechazada, motivo desconocido. */
+    const val REJECTION_UNKNOWN = "unauthorized"
+
+    /** 403 de una sesión válida a la que le falta el alcance `video.upload`. */
+    private const val REJECTION_SCOPE = "insufficient_scope"
+
     /**
      * Resultado de un intento completo de subida.
      *
@@ -85,6 +91,12 @@ object ChunkedUploader {
         val sessionUrl: String?,
         val bytesSent: Long,
         val error: String? = null,
+        /**
+         * Por qué el backend rechazó la credencial, si el último fallo fue un 401/403:
+         * el `code` de `iam-session.md` §5.7 (`profile_suspended`, `session_expired`…).
+         * null si falló por otra cosa. Es lo que se le cuenta al teléfono.
+         */
+        val rejection: String? = null,
     )
 
     /**
@@ -126,6 +138,7 @@ object ChunkedUploader {
                 Log.w(TAG, "${file.name}: cancelado — se corta con $sent de $total bytes enviados")
                 return Outcome(false, null, url, sent, "cancelado")
             }
+            val token = UploadConfig.token()
             try {
                 if (url == null) {
                     url = create(total, metadata)
@@ -173,6 +186,20 @@ object ChunkedUploader {
                 failures++
                 Log.w(TAG, "conflicto de offset, el servidor va por ${e.serverOffset}")
             } catch (e: Exception) {
+                val rechazo = (e as? UploadException)?.rejection
+                if (rechazo != null) {
+                    // No es la red: el backend no acepta la credencial, y repetir la
+                    // petición no lo va a cambiar. Se corta ya. La sesión tus se
+                    // conserva: con otro token se reanuda donde iba.
+                    Log.w(TAG, "${file.name}: credencial rechazada ($rechazo) — no se reintenta")
+                    // El token se suelta solo si el backend dice que es él el que no
+                    // vale. insufficient_scope es una sesión buena sin permiso de
+                    // subida, y un 401/403 sin motivo puede venir de un proxy.
+                    if (rechazo != REJECTION_UNKNOWN && rechazo != REJECTION_SCOPE) {
+                        UploadConfig.rechazar(token, rechazo)
+                    }
+                    return Outcome(false, null, url, sent, e.message, rechazo)
+                }
                 offset = null
                 failures++
                 Log.w(TAG, "fallo ${failures}/$MAX_CONSECUTIVE_FAILURES en ${file.name}: ${e.message}")
@@ -199,7 +226,10 @@ object ChunkedUploader {
         return try {
             conn.outputStream.close()
             val code = conn.responseCode
-            if (code != 201) throw UploadException("create devolvió $code ${errorBody(conn)}")
+            if (code != 201) {
+                val body = errorBody(conn)
+                throw UploadException("create devolvió $code $body", rejection(conn, code, body))
+            }
             val location = conn.getHeaderField("Location")
                 ?: throw UploadException("create sin cabecera Location")
             // Location puede ser relativa —el spec lo permite y el stub la manda
@@ -218,7 +248,9 @@ object ChunkedUploader {
                 200, 204 -> conn.getHeaderField("Upload-Offset")?.toLongOrNull()
                     ?: throw UploadException("HEAD sin Upload-Offset")
                 404, 410 -> -1L
-                else -> throw UploadException("HEAD devolvió $code")
+                // Sin cuerpo: una respuesta a HEAD no lo lleva, y por eso el motivo
+                // viene también en la cabecera X-Error-Code.
+                else -> throw UploadException("HEAD devolvió $code", rejection(conn, code, ""))
             }
         } finally {
             conn.disconnect()
@@ -273,7 +305,10 @@ object ChunkedUploader {
                 409 -> throw OffsetConflict(
                     conn.getHeaderField("Upload-Offset")?.toLongOrNull() ?: -1L
                 )
-                else -> throw UploadException("PATCH devolvió $code ${errorBody(conn)}")
+                else -> {
+                    val body = errorBody(conn)
+                    throw UploadException("PATCH devolvió $code $body", rejection(conn, code, body))
+                }
             }
         } finally {
             conn.disconnect()
@@ -328,6 +363,24 @@ object ChunkedUploader {
     } catch (_: Exception) { "" }
 
     /**
+     * El motivo de un 401/403, o null si [code] es otra cosa.
+     *
+     * De la cabecera `X-Error-Code` y, si no viene, del `code` del cuerpo JSON
+     * (`iam-session.md` §5.7). Un servidor que no mande ninguno de los dos —el
+     * stub— da [REJECTION_UNKNOWN]: se sabe que rechazó la credencial, no por qué.
+     * Se filtra a `[a-z0-9_]` porque acaba en una línea del protocolo Bluetooth.
+     */
+    private fun rejection(conn: HttpURLConnection, code: Int, body: String): String? {
+        if (code != 401 && code != 403) return null
+        val declarado = conn.getHeaderField("X-Error-Code")?.takeIf { it.isNotBlank() }
+            ?: runCatching { JSONObject(body).optString("code") }.getOrNull()
+        return declarado.orEmpty().trim().lowercase()
+            .filter { it in 'a'..'z' || it in '0'..'9' || it == '_' }
+            .take(40)
+            .ifBlank { REJECTION_UNKNOWN }
+    }
+
+    /**
      * Espera entre reintentos, en rodajas y mirando la cancelación.
      *
      * De una tacada, una cancelación pedida durante la espera larga tardaba hasta
@@ -355,7 +408,7 @@ object ChunkedUploader {
         null -> "el servidor no verifica"
     }
 
-    private class UploadException(message: String) : Exception(message)
+    private class UploadException(message: String, val rejection: String? = null) : Exception(message)
 
     private class OffsetConflict(val serverOffset: Long) :
         Exception("el servidor va por $serverOffset")

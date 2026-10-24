@@ -186,7 +186,10 @@ Sent on create, same for both apps.
 
 | Key | Example | Notes |
 |---|---|---|
-| `kind` | `evidence` \| `manifest` \| `proxy` | Up to three uploads per incident, see §6 |
+| `kind` | `evidence` \| `manifest` \| `proxy` \| `transcript` | Up to four uploads per incident, see §6 |
+| `transcript_of` | 64 hex | `kind=transcript` only: `sha256_plain` of the transcribed original |
+| `transcript_language` | `es` | `kind=transcript` only: ISO 639-1, empty if none detected |
+| `transcript_status` | `complete` \| `no_speech` \| `failed` | `kind=transcript` only. Format: `docs/TRANSCRIPT-FORMAT.md` |
 | `proxy_of` | 64 hex | `kind=proxy` only: `sha256_plain` of the original |
 | `proxy_short_side` / `proxy_fps` | `720` / `15` | `kind=proxy` only |
 | `incident_id` | `BWC-896E/INC_000009` | Bodycam: `<unit>/<sequence>` since 2026-09-28. The sequence is monotonic **per unit** and gaps are meaningful. The unit prefix is required because the bodycam uploads with the token of the agent's phone, so the session device is the phone: without it, `INC_000009` from two units used by the same agent would be grouped into one incident. Phone: a UUID |
@@ -198,6 +201,7 @@ Sent on create, same for both apps.
 | `crypto_format` | `FEVD1` \| `none` | |
 | `officer_code` | `36975` | Badge. Stub identity today (no officer login yet) |
 | `officer_name` | `John Smith` | Stub identity today |
+| `officer_user_id` | `cmendez.aeriaone.com` | Bodycam only, since 2026-10-09: the AeriaOne principal of the officer who **recorded**, as signed in the pairing binding. It may differ from the officer of the uploading session — pending incidents go out with the token of the next officer who pairs the unit — so attribute by this key, not by the session (`iam-session.md` §9.4). Omitted when the incident was recorded with no officer bound |
 | `device_id` | Android id | |
 | `device_model` | | |
 | `uploaded_at` | `2026-08-26T17:31:04Z` | |
@@ -205,9 +209,33 @@ Sent on create, same for both apps.
 
 Keep the header limit in mind: this is ~600 bytes, well under the usual 8 KB.
 
+### 5.1 When the backend rejects the credential (since 2026-10-09)
+
+A `401`/`403` on `POST`, `HEAD` or `PATCH` is read as "credential rejected", and
+the reason is taken from the `X-Error-Code` header or, failing that, from `code`
+in the JSON body (`iam-session.md` §5.7). `HEAD` has no body, hence the header.
+With neither, the reason is `unauthorized`.
+
+The unit keeps the evidence, writes the reason as `"rejected"` in the incident's
+`upload.json`, and tells the paired phone, which is where the officer reads it:
+
+| Direction | Line | Meaning |
+|---|---|---|
+| unit → phone, unsolicited | `UPLOAD_REJECTED:INC_000032:profile_suspended` | The upload of that incident has just been rejected for that reason. Sent only if a phone is connected. |
+| unit → phone | `UPLOAD_LIST` entries gain `"rejected": "<reason>"` | Reason of the **last** attempt, `""` if it was not a rejection. Additive: ignore it if unknown. |
+
+A rejection stops that upload at once, with no retries; the tus session is kept.
+If the manifest or the proxy is rejected, the video is not attempted. The unit
+drops the lent token when the backend names a reason other than
+`insufficient_scope`, and then uploads nothing until the phone lends a new one;
+meanwhile every undelivered incident shows that reason in `UPLOAD_LIST`.
+
+The lent token survives a Bluetooth drop: it lives until it expires, the phone
+sends `TOKEN_CLEAR`, the backend rejects it, or a different phone authenticates.
+
 ---
 
-## 6. Up to three uploads per incident, in this order
+## 6. Up to four uploads per incident, in this order
 
 1. **`manifest.json`** (`kind=manifest`, a few KB) — segment timeline, pre-roll
    window, trigger offset, officer identity, both hashes, and the crypto block.
@@ -221,6 +249,12 @@ Keep the header limit in mind: this is ~600 bytes, well under the usual 8 KB.
 3. **The evidence file** (`kind=evidence`) — the `.fev`, or the plaintext MP4 if
    encryption failed. Since 2026-09-11 it is **not re-encoded**: no officer
    label, exactly what the camera wrote.
+4. **The transcript** (`kind=transcript`, a few KB, FEVD-encrypted JSON) —
+   speech-to-text of the evidence audio, linked by `transcript_of`. Despite the
+   number, it is **independent of 1–3**: it is uploaded as soon as it is made,
+   usually **before** them, and also when the officer declines to upload the
+   video — so expect transcripts whose evidence arrives much later or never.
+   Full contract and flow: `docs/TRANSCRIPT-FORMAT.md` §6.
 
 All are tied together by `incident_id`. An incident with a manifest and no
 evidence is an upload still in flight — expected, not an error.

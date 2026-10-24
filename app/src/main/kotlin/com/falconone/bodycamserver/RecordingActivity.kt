@@ -286,6 +286,23 @@ class RecordingActivity : ComponentActivity() {
     private val uploadDecisions = HashMap<String, Boolean>()
     private val assembledIncidents = HashSet<String>()
 
+    // ── Espera a la transcripción ─────────────────────────────────────────────
+    // Entre la parada y la pregunta: el agente ve "Transcribing…" hasta que la
+    // transcripción está (y ya ha salido hacia el backend) o hasta el tope de
+    // Transcriber.WAIT_BEFORE_PROMPT_MILLIS. Pasado el tope se pregunta igual y la
+    // transcripción sigue en su hilo. Solo hilo principal.
+
+    /** Incidente cuya transcripción se espera, o null. */
+    private var transcriptWaitId: String? = null
+    private var transcriptWaitDeadline = 0L
+
+    /**
+     * Incidentes ya ensamblados y con la transcripción encolada (o que no la
+     * tendrán). Hasta entonces Transcriber no sabe nada de ellos y los daría por
+     * terminados: sin esto la pregunta saldría al instante.
+     */
+    private val transcriptionQueued = HashSet<String>()
+
     /** Sube el incidente cuando el ensamblado terminó Y hay decisión afirmativa. */
     private fun maybeUploadAssembled(id: String) {
         if (id !in assembledIncidents) return
@@ -313,6 +330,13 @@ class RecordingActivity : ComponentActivity() {
     private fun finalizeIncidentAsync(id: String, armedAt: Long, trigger: Long, stopped: Long) {
         Thread {
             val file = IncidentAssembler.assemble(id)
+            // La transcripción arranca ya, en su propio hilo, sobre el MP4 en claro:
+            // no espera al cifrado ni al proxy, ni los retrasa (TRANSCRIPT-FORMAT §6).
+            file?.let { Transcriber.enqueue(applicationContext, id, it) }
+            mainHandler.post {
+                transcriptionQueued.add(id)
+                if (file == null) Log.w(TAG, "$id sin vídeo ensamblado: no habrá transcripción")
+            }
             val sealed = file?.let { EvidenceCrypto.seal(it) }
             if (file != null && sealed == null) Log.e(TAG, "$id quedó SIN cifrar")
             // El proxy sale del original en claro, que la unidad conserva (EVD-007).
@@ -456,6 +480,7 @@ class RecordingActivity : ComponentActivity() {
     // abierta los toques son de sus botones Yes/No.
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (overlayState.prompt != null) return super.dispatchTouchEvent(ev)
+        if (overlayState.transcribing != null) return true   // nada que tocar aún
         if (ev.actionMasked == MotionEvent.ACTION_DOWN && isRecording) {
             setScreenAwake(!screenAwake)
         }
@@ -545,6 +570,7 @@ class RecordingActivity : ComponentActivity() {
         mainHandler.removeCallbacks(monitorTick)
         mainHandler.removeCallbacks(elapsedTick)
         mainHandler.removeCallbacks(promptCountdown)
+        mainHandler.removeCallbacks(transcriptWaitTick)
         mainHandler.removeCallbacks(panelTick)
         monitorJpeg = null
         try {
@@ -786,6 +812,15 @@ class RecordingActivity : ComponentActivity() {
         // Empezar a grabar con la pregunta del incidente anterior abierta cuenta
         // como no enviarlo: el vídeo sigue en la unidad de todas formas.
         if (overlayState.prompt != null) resolveUploadPrompt(send = false)
+        // Lo mismo si aún se esperaba a la transcripción: la pregunta ya no saldrá.
+        // La transcripción no se pierde: se pausa mientras se graba y se sube luego.
+        endTranscriptWait()?.let { previous ->
+            promptHoldsScreen = false
+            isAwaitingUploadAnswer = false
+            uploadDecisions[previous] = false
+            Log.d(TAG, "Grabando otra vez durante la espera → $previous se queda en la unidad")
+            maybeUploadAssembled(previous)
+        }
 
         val now = System.currentTimeMillis()
         val id = EvidenceStore.newIncidentId()
@@ -816,7 +851,7 @@ class RecordingActivity : ComponentActivity() {
             // No había incidente. Con la pregunta abierta esto es el rebote del
             // botón que acaba de parar: se ignora. Sin servicio pedido, es un
             // "detener" a secas y hay que cerrar del todo.
-            if (overlayState.prompt != null) {
+            if (overlayState.prompt != null || transcriptWaitId != null) {
                 Log.d(TAG, "Parada redundante con la pregunta abierta → ignorada")
                 return
             }
@@ -840,9 +875,9 @@ class RecordingActivity : ComponentActivity() {
         // es automática: sí.
         if (askUpload) {
             // La respuesta decide la subida, nunca si se guarda: el incidente ya
-            // está sellado en disco. Mientras se contesta, los segmentos se
-            // cosen en un único MP4 y el servicio se rearma por debajo.
-            showUploadPrompt(id)
+            // está sellado en disco. Mientras se transcribe y se contesta, los
+            // segmentos se cosen en un único MP4 y el servicio se rearma por debajo.
+            startTranscriptWait(id)
         } else {
             uploadDecisions[id] = true
         }
@@ -912,6 +947,52 @@ class RecordingActivity : ComponentActivity() {
     }
 
     // ── Pregunta de envío ─────────────────────────────────────────────────────
+
+    private fun startTranscriptWait(incidentId: String) {
+        transcriptWaitId = incidentId
+        // La pantalla se sujeta y los botones físicos se tratan como con la
+        // pregunta abierta: la espera es parte de ella.
+        promptHoldsScreen = true
+        isAwaitingUploadAnswer = true
+        promptOpenedAt = SystemClock.elapsedRealtime()
+        setScreenAwake(true)
+        transcriptWaitDeadline = SystemClock.elapsedRealtime() + Transcriber.WAIT_BEFORE_PROMPT_MILLIS
+        mainHandler.post(transcriptWaitTick)
+        Log.d(TAG, "Esperando la transcripción de $incidentId antes de preguntar")
+    }
+
+    private val transcriptWaitTick = object : Runnable {
+        override fun run() {
+            val id = transcriptWaitId ?: return
+            val left = transcriptWaitDeadline - SystemClock.elapsedRealtime()
+            val done = id in transcriptionQueued && Transcriber.terminada(id)
+            if (done || left <= 0) {
+                Log.d(TAG, if (done) "Transcripción de $id lista → pregunta"
+                           else "Tope de espera: $id se sigue transcribiendo en segundo plano")
+                endTranscriptWait()
+                showUploadPrompt(id)
+                return
+            }
+            overlayState = overlayState.copy(
+                transcribing = TranscribingState(
+                    label = id,
+                    percent = Transcriber.progreso(id),
+                    secondsLeft = ((left + 999) / 1000).toInt(),
+                )
+            )
+            mainHandler.postDelayed(this, 500)
+        }
+    }
+
+    /** Quita la espera de pantalla. Devuelve el incidente que se esperaba, o null. */
+    private fun endTranscriptWait(): String? {
+        val id = transcriptWaitId ?: return null
+        transcriptWaitId = null
+        transcriptionQueued.remove(id)
+        mainHandler.removeCallbacks(transcriptWaitTick)
+        overlayState = overlayState.copy(transcribing = null)
+        return id
+    }
 
     private fun showUploadPrompt(incidentId: String) {
         promptIncidentId = incidentId

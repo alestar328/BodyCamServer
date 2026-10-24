@@ -1,0 +1,10 @@
+whisper.cpp v1.9.4 (927cfce34f31707e17f2bff35c349632fb9e2c3a)
+https://github.com/ggml-org/whisper.cpp — licencia MIT (LICENSE)
+
+Copia parcial, sin modificar: CMakeLists.txt, LICENSE, cmake/, include/, src/ y
+ggml/ con solo el backend de CPU (ggml/src/ggml-cpu). Quitados examples, tests,
+bindings, models y los backends de GPU/NPU (cuda, metal, vulkan, opencl…), que
+CMake solo incluye si se activan.
+
+Para actualizar: clonar la etiqueta nueva y repetir la misma copia. Mantener la
+misma versión que AeriaNexusPrototype, para poder comparar transcripciones.

@@ -69,16 +69,30 @@ data class PromptState(
 )
 
 /**
+ * Espera a la transcripción del audio antes de la pregunta de envío
+ * (docs/TRANSCRIPT-FORMAT.md §6). [percent] es null mientras aún no ha empezado
+ * Whisper (montando el vídeo, sacando el audio). [secondsLeft] es lo que falta
+ * para que salga la pregunta aunque no haya terminado.
+ */
+data class TranscribingState(
+    val label: String,
+    val percent: Int?,
+    val secondsLeft: Int,
+)
+
+/**
  * @param elapsed texto del contador, o null si no se muestra (parado o en reposo).
  * @param covered capa de reposo puesta. No apaga el panel — Android no lo permite
  *   sin permisos de administrador de dispositivo, y por esa vía el despertar
  *   pasaría por la pantalla de bloqueo, que es justo lo que no queremos aquí.
  * @param prompt pregunta de envío, o null.
+ * @param transcribing espera a la transcripción, previa a la pregunta, o null.
  */
 data class OverlayState(
     val elapsed: String? = null,
     val covered: Boolean = false,
     val prompt: PromptState? = null,
+    val transcribing: TranscribingState? = null,
 )
 
 // ── Medidas ───────────────────────────────────────────────────────────────────
@@ -131,7 +145,7 @@ fun RecordingOverlay(
     Box(Modifier.fillMaxSize()) {
         // Orden = profundidad: panel de buffer al fondo, contador y capa de
         // reposo encima, y la pregunta por encima de todo.
-        if (panel != null && state.prompt == null) {
+        if (panel != null && state.prompt == null && state.transcribing == null) {
             Rotated(rotationDegrees) {
                 ControlPanel(state = panel, onSos = onSos)
             }
@@ -148,6 +162,12 @@ fun RecordingOverlay(
 
         if (state.covered) {
             Box(Modifier.fillMaxSize().background(Color.Black))
+        }
+
+        state.transcribing?.let { t ->
+            Rotated(rotationDegrees) {
+                TranscribingNotice(t)
+            }
         }
 
         state.prompt?.let { prompt ->
@@ -281,6 +301,52 @@ private fun UploadPrompt(state: PromptState, onAnswer: (Boolean) -> Unit) {
     }
 }
 
+/**
+ * "Transcribing…" entre la parada y la pregunta de envío. Sin botones: no hay nada
+ * que decidir todavía, y el texto se lee en el teléfono, no aquí.
+ */
+@Composable
+private fun TranscribingNotice(state: TranscribingState) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SCRIM)
+            .padding(PROMPT_PADDING),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = "Transcribing…",
+            color = Color.White,
+            fontSize = QUESTION_TEXT_SIZE.asFixedSp(),
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = state.label,
+            color = FILENAME_GREY,
+            fontSize = FILENAME_TEXT_SIZE.asFixedSp(),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = state.percent?.let { "$it%" } ?: "…",
+            color = Color.White,
+            fontSize = QUESTION_TEXT_SIZE.asFixedSp(),
+            fontFamily = FontFamily.Monospace,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "Upload question in ${state.secondsLeft}s",
+            color = HINT_GREY,
+            fontSize = HINT_TEXT_SIZE.asFixedSp(),
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
 @Composable
 private fun AnswerButton(
     label: String,
@@ -340,6 +406,14 @@ private fun PreviewRecording() = RecordingOverlay(
 private fun PreviewPromptRotated() = RecordingOverlay(
     state = OverlayState(prompt = PromptState("INC_20260823_181500", 30)),
     onAnswer = {},
+)
+
+@Preview(name = "6 · Transcribiendo antes de la pregunta", widthDp = PANEL_DP, heightDp = PANEL_DP)
+@Composable
+private fun PreviewTranscribing() = RecordingOverlay(
+    state = OverlayState(transcribing = TranscribingState("INC_000032", 42, 61)),
+    onAnswer = {},
+    rotationDegrees = 0f,
 )
 
 @Preview(name = "5 · En buffer (panel sobre el anillo)", widthDp = PANEL_DP, heightDp = PANEL_DP)

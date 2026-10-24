@@ -364,6 +364,12 @@ class BtServerService : Service() {
         }
         // El micro del SOS no lo abre una pulsación, así que nadie más manda el ON.
         LivestreamService.onMicDelSosAbierto = { send(Ntf.PTT_ON) }
+        // Transcripción hecha: el teléfono la pide y la enseña (TRANSCRIPT-FORMAT §7).
+        // Sin cliente conectado send() no escribe nada; la recoge al reconectar por UPLOAD_LIST.
+        Transcriber.onReady = { id -> send(Ntf.transcriptReady(id)) }
+        // Subida rechazada por la credencial: el agente lo ve en el teléfono, que en
+        // la unidad no cabe. Sin cliente, lo recoge al reconectar por UPLOAD_LIST.
+        UploadService.onRejected = { id, motivo -> send(Ntf.uploadRejected(id, motivo)) }
         registerReceiver(apagadoReceiver, ApagadoReceiver.filtro())
         registerReceiver(sideKeyReceiver, IntentFilter("android.intent.action.SIDE_KEY_INTENT"))
         registerReceiver(smokeKeyReceiver, IntentFilter().apply { smokeKeyActions.forEach { addAction(it) } })
@@ -494,11 +500,9 @@ class BtServerService : Service() {
             // camara no esta al servicio de nadie.
             binding = null
             AgenteDeServicio.soltar()
-            // El token tampoco: la unidad rota entre agentes, y hasta caducar subiría
-            // lo del siguiente con la sesión del anterior (el backend lo agruparía
-            // bajo el teléfono que lo prestó). Lo pendiente espera al próximo token;
-            // el teléfono lo vuelve a prestar al reconectar.
-            UploadConfig.retirarToken()
+            // El token SÍ sobrevive (decisión del 9-oct): una subida larga no se para
+            // por un micro-corte. Se retira cuando se acredita otro teléfono (ver
+            // procesarEmparejamiento), que es cuando la unidad cambia de manos.
             closeClient()
             // Sin teléfono nadie mira el visor: se libera la cámara para no
             // drenar batería. Si el enlace vuelve, el teléfono lo reabre.
@@ -634,6 +638,7 @@ class BtServerService : Service() {
                 RecordingActivity.state.name,
                 LivestreamService.isMicEnabled,
                 BodycamIdentity.uidAgora(this),
+                BodycamIdentity.bwcId(this),
             )
 
             Cmd.STREAM_START -> {
@@ -673,6 +678,16 @@ class BtServerService : Service() {
             // saca de la cola de reintentos (ver UploadCancel).
 
             Cmd.UPLOAD_LIST -> Rsp.uploads(UploadCancel.resumen())
+
+            Cmd.TRANSCRIPT -> {
+                val id = parts.getOrNull(1)
+                val json = id?.takeIf { it.isNotBlank() }?.let { Transcriber.plainJson(it) }
+                when {
+                    id.isNullOrBlank() -> Rsp.transcriptError("", "falta el incidente")
+                    json != null -> Rsp.transcript(id, json.readText())
+                    else -> Rsp.transcriptError(id, Transcriber.estado(id).wire)
+                }
+            }
 
             Cmd.UPLOAD_CANCEL -> {
                 val id = parts.getOrNull(1)
@@ -730,7 +745,10 @@ class BtServerService : Service() {
         return when {
             raw.startsWith("AUTH_HELLO") -> enCurso.responderASaludo(raw)
             raw.startsWith("AUTH_PROOF") ->
-                enCurso.responderAPrueba(raw, BodycamIdentity.anclaDeConfianza(this))
+                enCurso.responderAPrueba(raw, BodycamIdentity.anclaDeConfianza(this)).also {
+                    // Otro teléfono: el token que quedara es de la sesión del anterior.
+                    enCurso.telefonoAutenticado?.let { tel -> UploadConfig.retirarSiNoEsDe(tel) }
+                }
             else -> Rsp.error("Paso de emparejamiento desconocido")
         }
     }
@@ -787,7 +805,7 @@ class BtServerService : Service() {
         if (token.isNullOrBlank() || segundos == null) return "TOKEN_FAIL:formato\n"
         if (segundos <= 0) return "TOKEN_FAIL:caducado\n"
 
-        UploadConfig.prestarToken(token, segundos)
+        UploadConfig.prestarToken(token, segundos, emparejamiento?.telefonoAutenticado)
         Log.i(TAG, "token de la sesión recibido, vale ${segundos / 60} min")
         // Lo que esperaba credencial sale ahora, sin esperar al siguiente arranque.
         UploadService.resumePending(applicationContext)

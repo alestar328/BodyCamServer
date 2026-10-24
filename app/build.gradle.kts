@@ -43,6 +43,22 @@ android {
         }
     }
 
+    // whisper.cpp para transcribir el audio de la evidencia (src/main/cpp). Fijada
+    // la NDK instalada en el PC para que el .so no cambie según la maquina.
+    ndkVersion = "27.0.12077973"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
+    androidResources {
+        // El modelo de Whisper se lee en streaming desde el APK (AAsset): sin
+        // comprimir se lee directo y comprimido apenas ganaria, son pesos cuantizados.
+        noCompress += "bin"
+    }
+
     packaging {
         jniLibs {
             // Extensiones de Agora que la app no activa nunca (IA de ruido/eco,

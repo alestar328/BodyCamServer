@@ -10,6 +10,148 @@ están en `SEGUIMIENTO.md` y el detalle técnico, en los mensajes de commit.
 
 ---
 
+## 2026-10-10 — Cierre: alta de la unidad y atadura, hablado con el backend. Sin código
+
+Entrada de cierre de jornada. **En este repo no se ha tocado código el 9 y 10-oct por
+este tema**: solo intercambio con la sesión del backend (`aeria-nexus`, rama
+`dev_whisper_text`, commit `498cd98`). Lo del backend va tal como lo cuenta su sesión,
+sin comprobar aquí.
+
+### Lo que queda claro
+
+- **Reenrolamiento de agentes** (`409 reenrollment_not_authorized` en
+  `/api/iam/users/enroll`): no afecta. La app de la unidad no llama a ningún endpoint de
+  enrolamiento por HTTP.
+- **El alta de la unidad ya va contra el IAM real** desde el 29-sep, con
+  `tools/alta-bodycam-iam.sh`, pero **desde un PC por adb**. Falta la vía sin cable, por
+  el teléfono (`PROV_CSR` / `PROV_CERT`, plan del 28-sep): **sin implementar**.
+- **`POST /api/iam/bindings` lo llama el teléfono**, con su sesión (contrato
+  `iam-session.md` §6.1 y §6.2). La unidad no tiene sesión propia: cero cambios aquí.
+  Propuesto por esta sesión y recogido así por el backend; el usuario no lo ha
+  confirmado expresamente.
+- **El 409 de `POST /api/iam/devices/enroll` lleva `code`** (backend, hecho):
+  `device_already_enrolled` si el CSR trae la misma clave que ya tiene certificado (es
+  esta unidad, nada que hacer); `device_id_in_use` si trae otra (unidad reinstalada o
+  choque de `BWC-xxxx` entre dos unidades; el backend no los distingue, decide una
+  persona). Contrato en `aeria-contracts/iam-session.md` §4.1 y CHANGELOG del 9 y
+  10-oct, **sin commitear** allí.
+
+### Sin decidir por el usuario. No implementar nada que dependa de esto
+
+1. Si `devices/enroll` acepta una sesión con alcance de admin en lugar de
+   `IAM_ENROLLMENT_TOKEN`, para el alta por el teléfono. Hoy no: con el secreto puesto,
+   un token de sesión da 401. Propuesta del backend: solo `device_kind=bodycam` y solo
+   admin.
+2. Cómo se autoriza el reenrolamiento de una unidad reinstalada (mismo `BWC-xxxx`, otra
+   clave). Hoy solo se desbloquea marcando el dispositivo `revoked` a mano en `/admin/`.
+   `POST /api/iam/revocations` **no** sirve: deja el `BWC-xxxx` revocado para siempre.
+
+### Sin commitear y sin probar en aparato (rama `dev_whisper_text`)
+
+Todo lo de las dos entradas de abajo sigue solo en disco: la transcripción con Whisper
+(2-oct: `Transcriber.kt`, `WhisperNative.kt`, `AudioPcm.kt`, `app/src/main/cpp/`,
+`app/src/main/assets/`, `docs/TRANSCRIPT-FORMAT.md`) y el rechazo de credencial en la
+subida (9-oct: `ChunkedUploader`, `UploadService`, `UploadConfig`, `Protocol`,
+`docs/UPLOAD-PROTOCOL.md`). Compila; **nada probado en la W1 ni contra el backend**.
+
+### Próximo paso
+
+1. Commit del usuario de lo pendiente en `dev_whisper_text`.
+2. `tools/alta-bodycam-iam.sh`: leer el `code` del 409 y dar por buena la unidad con
+   `device_already_enrolled`; dejar el aviso para `device_id_in_use`. Ofrecido al
+   usuario, sin respuesta; no depende de las dos decisiones.
+3. `PROV_CSR` / `PROV_CERT`: solo cuando se decida el punto 1.
+4. Probar en la W1 la transcripción y el rechazo de credencial.
+
+---
+
+## 2026-10-09 — Subida rechazada por la credencial: motivo al teléfono y quién grabó
+
+A raíz de las altas desde el panel y la suspensión de perfiles del backend
+(`aeria-contracts/iam-session.md` §3.1, §5.7, §9). **Compila; sin probar en la W1 ni
+contra el backend.** Nada commiteado.
+
+- La unidad no mira roles ni alcances: los tres niveles no la tocan.
+- `ChunkedUploader`: un 401/403 en POST, HEAD o PATCH deja el motivo en
+  `Outcome.rejection` (cabecera `X-Error-Code`, si no `code` del cuerpo, si no
+  `unauthorized`).
+- `UploadService`: el motivo va al recibo (`"rejected"`), a la notificación y al
+  teléfono: `UPLOAD_REJECTED:<INC>:<motivo>` y campo `"rejected"` en `UPLOAD_LIST`.
+- `baseMetadata()`: clave nueva `officer_user_id` (el principal de quien grabó), para
+  que el backend deje de atribuir por la sesión que sube (§9.4).
+- Documentado en `docs/UPLOAD-PROTOCOL.md` §5 y §5.1, y el contrato entre repos en
+  `aeria-contracts/upload-protocol.md` §5.3.
+- **Un rechazo ya no se reintenta** (`ChunkedUploader`): corta al primer 401/403 y la
+  sesión tus se conserva. Si el backend da un motivo que no sea `insufficient_scope`,
+  `UploadConfig.rechazar()` suelta el token y guarda el motivo en `rechazadoPor`;
+  mientras tanto no sube nada (tampoco con el token de upload.conf) y todos los
+  pendientes enseñan ese motivo. Lo limpia el siguiente `TOKEN:`.
+- **El token sobrevive a la caída del Bluetooth.** Se retira al caducar, con
+  `TOKEN_CLEAR`, por rechazo, o cuando se acredita OTRO teléfono
+  (`UploadConfig.retirarSiNoEsDe`, desde `procesarEmparejamiento`).
+
+### Pendiente
+
+- **El teléfono (AeriaNexusPrototype) aún no entiende `UPLOAD_REJECTED` ni `rejected`.**
+- Decidido por el usuario, sin hacer: el SOS de un agente suspendido debe llegar (es
+  del backend; `SosNotifier` sigue mandando el token tal cual y no lee el motivo).
+- Aplazado a después del piloto: mandar la declaración firmada de la atadura con la
+  subida (hoy `officer_user_id` va sin firma).
+- Solo se avisa del rechazo del vídeo; el de la transcripción queda en su recibo como
+  error, sin motivo.
+
+---
+
+## 2026-10-02 — Transcripción del audio con Whisper (rama `dev_whisper_text`)
+
+Rama nueva desde `dev_device_owner`. **Compila y empaqueta; sin probar en la W1**, que no
+estaba disponible. Nada commiteado.
+
+### Lo que decidió el usuario
+
+- Transcriben **las dos apps**, cada una sus grabaciones, **al cerrar el vídeo**, con
+  autodetección de idioma. El agente lee el texto **en el teléfono** (también el de la
+  unidad). La escena (lo que se ve) la describe el LLM del backend con el vídeo.
+- Flujo: parar → "Transcribing…" → el JSON sube **ya**, se suba o no el vídeo → pregunta
+  de subir el vídeo. **Tope de 90 s**: pasado, sale la pregunta y la transcripción sigue
+  en segundo plano.
+- whisper.cpp **v1.9.4 copiado** en `app/src/main/cpp/whisper.cpp` (núcleo + ggml-cpu,
+  ver su `VERSION`); modelo `ggml-tiny-q5_1` **dentro del APK**. La bodycam transcribe
+  ella misma (se descartó mandar el audio al móvil).
+
+### Lo que hay
+
+- `WhisperNative.kt` + `cpp/whisper_jni.cpp`: modelo leído en streaming desde assets.
+  NATIVE off → armv8-a (el A53 no tiene dotprod ni fp16); `-O3` también en debug.
+- `AudioPcm.kt`: AAC del MP4 → PCM mono 16 kHz a fichero (no cabe en el heap).
+- `Transcriber.kt`: trozos de 60 s cortados en el medio segundo más silencioso; si se
+  graba otro incidente abandona el trozo y lo repite al parar. Marca
+  `transcript/pending.json` para retomar tras reiniciar (solo lo marcado). Cifra en
+  FEVD; si falla el cifrado, **no sube en claro** y reintenta.
+- `UploadService`: `kind=transcript`, por delante de los vídeos en `resumePending`,
+  recibo en `transcript/upload.json`. `baseMetadata()` extraído.
+- Bluetooth (§7): `TRANSCRIPT_READY:<id>`, `TRANSCRIPT:<id>` → JSON en una línea,
+  `TRANSCRIPT_ERROR:<id>:<motivo>`, campo `transcript` en `UPLOAD_LIST`, `unit_id` en
+  `STATUS`.
+- `RecordingOverlay`: pantalla "Transcribing…" con porcentaje y cuenta atrás.
+- APK debug: 74 MB (modelo 32 MB + .so de 2,9 y 2,1 MB).
+
+### Contrato
+
+Canónico en `aeria-contracts/transcript-format.md` (+ `upload-protocol.md` §5-§6 y
+CHANGELOG del 2-oct); `docs/TRANSCRIPT-FORMAT.md` es copia. Acordado con la sesión del
+móvil, que propuso M4A, `recorded_by`, `incident_id` nulo, `TRANSCRIPT_ERROR` con id y
+`unit_id` en STATUS. El backend acepta `kind=transcript` (rama `dev_whisper_text` de
+aeria-nexus).
+
+### Próximo paso
+
+En la W1: tiempo por minuto de audio, RAM, ABI del userland (¿32 o 64 bits?) y
+**frecuencia del AAC grabado** (no se fija `setAudioSamplingRate`; a 8 kHz Whisper
+empeora). Con eso, ajustar el tope de 90 s y probar el circuito con el móvil.
+
+---
+
 ## 2026-09-29 — El BWC sale del serial; contestar al SOS por voz
 
 ### BWC derivado del serial (decidido por el usuario, antes del alta en el IAM)

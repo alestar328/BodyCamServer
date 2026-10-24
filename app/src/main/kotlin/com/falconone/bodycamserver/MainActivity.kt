@@ -152,6 +152,7 @@ class MainActivity : ComponentActivity() {
             // entra en la cola de background y nunca llega al receptor). Abrir la
             // app sí ocurre siempre, así que es el disparador fiable.
             UploadService.resumePending(applicationContext)
+            Transcriber.resumePending(applicationContext)
         }
 
         registerReceiver(

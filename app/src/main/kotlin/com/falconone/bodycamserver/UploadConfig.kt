@@ -100,18 +100,58 @@ object UploadConfig {
      * Token de la sesión del agente, prestado por el teléfono por el enlace autenticado
      * (ver BtServerService.procesarToken). Solo en memoria: tras un reinicio no hay
      * credencial hasta que el teléfono vuelve a conectar y la reenvía.
+     *
+     * Vive hasta que caduca, el teléfono lo retira (`TOKEN_CLEAR`), se acredita OTRO
+     * teléfono ([retirarSiNoEsDe]) o el backend lo rechaza ([rechazar]). La caída
+     * del Bluetooth no lo retira: una subida larga no se para por un micro-corte.
      */
     @Volatile private var prestado: String? = null
     @Volatile private var prestadoHastaMillis = 0L
+    @Volatile private var prestadoPor: String? = null
+
+    /**
+     * Por qué el backend rechazó el último token prestado (el `code` de
+     * iam-session.md §5.7), o null. Mientras no es null no se sube nada: lo
+     * pendiente espera a un token nuevo en vez de salir con el de upload.conf, que
+     * contra el backend real es otro rechazo seguro.
+     */
+    @Volatile var rechazadoPor: String? = null
+        private set
 
     /** Con segundos de vida y no con hora de caducidad: el reloj de la unidad no es fiable. */
-    fun prestarToken(token: String, segundosDeVida: Long) {
+    fun prestarToken(token: String, segundosDeVida: Long, telefono: String?) {
         prestadoHastaMillis = System.currentTimeMillis() + segundosDeVida * 1_000
+        prestadoPor = telefono
+        rechazadoPor = null
         prestado = token
     }
 
     fun retirarToken() {
         prestado = null
+        prestadoPor = null
+    }
+
+    /**
+     * Se ha acreditado [telefono]. Si el token lo prestó otro, se retira: la unidad
+     * rota entre agentes y no debe seguir subiendo con la sesión del anterior.
+     */
+    fun retirarSiNoEsDe(telefono: String) {
+        if (prestado != null && prestadoPor != telefono) {
+            Log.i(TAG, "token retirado: lo prestó otro teléfono")
+            retirarToken()
+            rechazadoPor = null
+        }
+    }
+
+    /**
+     * El backend ha rechazado [token] por [motivo]. Solo actúa si sigue siendo el
+     * prestado: si entretanto llegó uno nuevo, el rechazo era del anterior.
+     */
+    fun rechazar(token: String, motivo: String) {
+        if (prestado != token) return
+        Log.w(TAG, "token retirado: el backend lo rechaza ($motivo)")
+        retirarToken()
+        rechazadoPor = motivo
     }
 
     /** El prestado si sigue vivo; si no, el de upload.conf (stub de pruebas). */

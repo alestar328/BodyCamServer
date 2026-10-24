@@ -28,6 +28,10 @@ object Cmd {
     const val UPLOAD_LIST   = "UPLOAD_LIST"   // qué hay pendiente, entregado o cancelado
     const val UPLOAD_CANCEL = "UPLOAD_CANCEL" // UPLOAD_CANCEL:INC_000032 — corta y no reintenta
     const val UPLOAD_RESUME = "UPLOAD_RESUME" // UPLOAD_RESUME:INC_000032 — lo devuelve a la cola
+
+    // ── Transcripción (docs/TRANSCRIPT-FORMAT.md §7) ──────────────────────────
+    // El agente la lee en el teléfono: la pantalla de la unidad no da para texto.
+    const val TRANSCRIPT    = "TRANSCRIPT"    // TRANSCRIPT:INC_000032 — el JSON en una línea
 }
 
 const val FILE_SERVER_PORT = 8080
@@ -52,12 +56,32 @@ object Ntf {
     // antiguo BTN_PTT suelto que no decía si el micro quedaba abierto o cerrado.
     const val PTT_ON       = "BTN_PTT_ON\n"
     const val PTT_OFF      = "BTN_PTT_OFF\n"
+
+    /** Hay transcripción nueva: el teléfono la pide con TRANSCRIPT:<id>. */
+    fun transcriptReady(incidentId: String) = "TRANSCRIPT_READY:$incidentId\n"
+
+    /**
+     * El backend ha rechazado la credencial con la que se subía un incidente.
+     * [motivo] es el `code` de iam-session.md §5.7, o `unauthorized` si no vino.
+     */
+    fun uploadRejected(incidentId: String, motivo: String) = "UPLOAD_REJECTED:$incidentId:$motivo\n"
 }
 
 // Respuestas que envía la bodycam al teléfono
 object Rsp {
     fun ok(cmd: String) = "OK:$cmd\n"
     fun error(msg: String) = "ERROR:$msg\n"
+
+    /**
+     * El JSON de la transcripción en una sola línea. Va en claro dentro de la línea:
+     * el teléfono no puede abrir FEVD, así que aquí protege el canal cifrado (§7).
+     */
+    fun transcript(incidentId: String, json: String) =
+        "TRANSCRIPT:$incidentId:${json.replace("\n", "")}\n"
+
+    /** Con el id, para que el teléfono sepa cuál de las que pidió seguidas falló. */
+    fun transcriptError(incidentId: String, motivo: String) =
+        "TRANSCRIPT_ERROR:$incidentId:$motivo\n"
     fun pong() = "PONG\n"
     // stream_uid es el numero de ESTA unidad en Agora: el telefono lo usa para
     // distinguir su propia bodycam de la de otros agentes.
@@ -67,16 +91,23 @@ object Rsp {
      * Un array y no un objeto por id: el teléfono lo pinta como lista y así
      * conserva el orden en el que la unidad los tiene. `pending` es lo que
      * queda por entregar y no está cancelado — es decir, lo único sobre lo que
-     * tiene sentido ofrecer un botón de cancelar.
+     * tiene sentido ofrecer un botón de cancelar. `rejected` es el motivo si el
+     * último intento lo rechazó el backend por la credencial, y "" si no.
      */
     fun uploads(items: List<Triple<String, Boolean, Boolean>>): String {
         val cuerpo = items.joinToString(",") { (id, entregado, cancelado) ->
             """{"id":"$id","delivered":$entregado,"cancelled":$cancelado,""" +
-                """"pending":${!entregado && !cancelado}}"""
+                """"pending":${!entregado && !cancelado},""" +
+                """"rejected":"${UploadService.rejection(id).orEmpty()}",""" +
+                // Para que el teléfono sepa qué transcripciones pedir al reconectar.
+                """"transcript":"${Transcriber.estado(id).wire}"}"""
         }
         return "UPLOADS:[$cuerpo]\n"
     }
 
-    fun status(recording: Boolean, battery: Int, storage: Long, wifi: Boolean, api: Boolean, ip: String, streaming: Boolean, preview: Boolean, armed: Boolean, captureState: String, ptt: Boolean, streamUid: Int) =
-        "STATUS:{\"recording\":$recording,\"battery\":$battery,\"storage_mb\":$storage,\"wifi\":$wifi,\"api\":$api,\"file_server_ip\":\"$ip\",\"file_server_port\":$FILE_SERVER_PORT,\"streaming\":$streaming,\"stream_uid\":$streamUid,\"stream_channel\":\"$AGORA_CHANNEL\",\"preview\":$preview,\"armed\":$armed,\"capture_state\":\"$captureState\",\"ptt\":$ptt}\n"
+    // unit_id: las líneas de incidente (UPLOAD_LIST, TRANSCRIPT*) solo llevan INC_xxx,
+    // que se repite en cada unidad. Con esto el teléfono sabe de qué W1 son sin
+    // depender del emparejamiento autenticado, que la W1 del piloto no hace.
+    fun status(recording: Boolean, battery: Int, storage: Long, wifi: Boolean, api: Boolean, ip: String, streaming: Boolean, preview: Boolean, armed: Boolean, captureState: String, ptt: Boolean, streamUid: Int, unitId: String) =
+        "STATUS:{\"recording\":$recording,\"battery\":$battery,\"storage_mb\":$storage,\"wifi\":$wifi,\"api\":$api,\"file_server_ip\":\"$ip\",\"file_server_port\":$FILE_SERVER_PORT,\"streaming\":$streaming,\"stream_uid\":$streamUid,\"stream_channel\":\"$AGORA_CHANNEL\",\"preview\":$preview,\"armed\":$armed,\"capture_state\":\"$captureState\",\"ptt\":$ptt,\"unit_id\":\"$unitId\"}\n"
 }
