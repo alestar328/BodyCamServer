@@ -3,12 +3,7 @@ package com.falconone.bodycamserver
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.hardware.Camera
-import android.os.Environment
 import android.util.Log
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -71,21 +66,10 @@ object PhotoController {
 
     // Tambien la usa PreviewController: la foto del visor sigue el mismo
     // camino de guardado y auto-upload que la foto a ciegas.
+    // Se cifra y se sube como .fev (CRY-002), y no pasa por la galería: la
+    // carpeta de fotos lleva .nomedia y ya no se avisa a MediaScanner.
     fun saveAndUpload(context: Context, data: ByteArray) {
-        try {
-            val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            val dir = File(Environment.getExternalStorageDirectory(), "FalconOne").also { it.mkdirs() }
-            val file = File(dir, "IMG_$ts.jpg")
-            file.writeBytes(data)
-            Log.d(TAG, "Photo saved: ${file.absolutePath}")
-
-            android.media.MediaScannerConnection.scanFile(
-                context, arrayOf(file.absolutePath), arrayOf("image/jpeg"), null
-            )
-
-            UploadService.start(context, file.absolutePath)
-        } catch (e: Exception) {
-            Log.e(TAG, "saveAndUpload failed: ${e.message}")
-        }
+        val id = PhotoEvidence.save(data) ?: return
+        UploadService.startPhoto(context, id)
     }
 }

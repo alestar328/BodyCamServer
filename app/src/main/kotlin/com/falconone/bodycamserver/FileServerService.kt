@@ -23,6 +23,17 @@ class FileServerService : NanoHTTPD(FILE_SERVER_PORT) {
         val uri = session.uri.trimEnd('/')
         Log.d(TAG, "${session.method} $uri")
 
+        // COM-002/AUTH-002: es HTTP sin cifrar en la LAN. En release solo sirve el
+        // visor en vivo, que es lo único que usa el teléfono; nada de MP4, JPG,
+        // manifests ni listados. El resto queda para depurar con curl.
+        if (!BuildConfig.DEBUG && uri != "/preview/stream") return notFound("Not found")
+        if (uri == "/preview/stream" && !visorAutorizado(session)) {
+            return newFixedLengthResponse(
+                Response.Status.UNAUTHORIZED, MIME_JSON,
+                """{"error":"token","detail":"pide PREVIEW_TOKEN por Bluetooth"}""" as String
+            )
+        }
+
         return when {
             uri == "/recordings"        -> handleList()
             uri == "/recordings/latest" -> handleLatest()
@@ -270,6 +281,16 @@ class FileServerService : NanoHTTPD(FILE_SERVER_PORT) {
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     /**
+     * `?token=` de un solo uso ([PreviewToken]). Mientras el teléfono no lo mande
+     * ([EXIGIR_TOKEN_VISOR] a false) se abre sin él; si lo trae, se comprueba igual.
+     */
+    private fun visorAutorizado(session: IHTTPSession): Boolean {
+        val token = session.parameters["token"]?.firstOrNull()
+        if (token != null) return PreviewToken.consumir(token)
+        return !EXIGIR_TOKEN_VISOR
+    }
+
+    /**
      * Todo lo descargable: ficheros del modelo anterior en la raíz, más los
      * segmentos de cada incidente. El anillo se excluye deliberadamente — se
      * borra solo y no debe llegar ni al teléfono ni al repositorio.
@@ -296,6 +317,14 @@ class FileServerService : NanoHTTPD(FILE_SERVER_PORT) {
 
     companion object {
         const val MIME_JSON = "application/json"
+
+        /**
+         * Si `/preview/stream` exige el token de un solo uso. `false` hasta que el
+         * teléfono lo pida por Bluetooth y lo mande (aerianexusprototype-79): con
+         * `true` antes de eso, el visor dejaría de abrirse. Cuando el teléfono lo
+         * mande, es esta línea.
+         */
+        const val EXIGIR_TOKEN_VISOR = false
 
         // ~6-7 fps: fluido para encuadrar sin saturar la radio 2.4 GHz que
         // el WiFi comparte con el enlace BT del teléfono.

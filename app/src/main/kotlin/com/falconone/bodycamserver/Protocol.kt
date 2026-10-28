@@ -18,6 +18,10 @@ object Cmd {
     const val STREAM_STOP  = "STREAM_STOP"  // detiene livestream Agora
     const val PREVIEW_START = "PREVIEW_START" // visor remoto: frames JPEG en GET /preview (WiFi)
     const val PREVIEW_STOP  = "PREVIEW_STOP"
+    // Llave de un solo uso de GET /preview/stream?token=. Solo con canal cifrado.
+    const val PREVIEW_TOKEN = "PREVIEW_TOKEN"
+    // Fotos y vídeos del modelo anterior en claro: LEGACY:[{name,bytes,type,sealed}]
+    const val LEGACY_LIST   = "LEGACY_LIST"
     const val SERVICE_START = "SERVICE_START" // arma la grabación continua (anillo pre-evento)
     const val SERVICE_STOP  = "SERVICE_STOP"  // desarma y descarta el anillo
     const val SOS_TONE      = "SOS_TONE"      // SOS_TONE:OFF|LOW|HIGH — volumen del pitido al entrar en SOS
@@ -83,6 +87,8 @@ object Rsp {
     fun transcriptError(incidentId: String, motivo: String) =
         "TRANSCRIPT_ERROR:$incidentId:$motivo\n"
     fun pong() = "PONG\n"
+    /** Respuesta a LEGACY_LIST: [json] es el array de LegacyEvidence.listJson. */
+    fun legacy(json: String) = "LEGACY:$json\n"
     // stream_uid es el numero de ESTA unidad en Agora: el telefono lo usa para
     // distinguir su propia bodycam de la de otros agentes.
     /**

@@ -32,7 +32,8 @@ private const val TAG = "FalconUploadCfg"
  *
  * [token] es, desde el 2026-09-25, el de la sesión del agente que presta el
  * teléfono. La línea `token=` del fichero queda solo para el stub de pruebas, que
- * no valida nada.
+ * no valida nada, y desde el 2026-10-25 solo se lee en depuración. En release,
+ * además, `base_url` y `api_url` tienen que ser `https://` (COM-004).
  *
  * [DEFAULT_BASE_URL] queda vacío a propósito. Un default apuntando a producción
  * haría que una unidad sin `upload.conf` empezara a mandar evidencia a un sitio
@@ -83,7 +84,7 @@ object UploadConfig {
     /** Siempre con barra final: la URL de creación es un directorio, no un recurso. */
     fun baseUrl(): String {
         val raw = conf()["base_url"]?.takeIf { it.isNotBlank() } ?: DEFAULT_BASE_URL
-        return if (raw.isBlank() || raw.endsWith("/")) raw else "$raw/"
+        return segura("base_url", if (raw.isBlank() || raw.endsWith("/")) raw else "$raw/")
     }
 
     /**
@@ -93,7 +94,30 @@ object UploadConfig {
      */
     fun apiUrl(): String {
         val raw = conf()["api_url"].orEmpty()
-        return if (raw.isBlank() || raw.endsWith("/")) raw else "$raw/"
+        return segura("api_url", if (raw.isBlank() || raw.endsWith("/")) raw else "$raw/")
+    }
+
+    /**
+     * COM-004: la evidencia y la credencial solo salen por HTTPS. Una dirección
+     * `http://` se descarta (vacía, como si no estuviera configurada) salvo en
+     * depuración y hacia una IP de la red local, que es el stub de pruebas. En
+     * release además el sistema bloquea el HTTP en claro (usesCleartextTraffic).
+     */
+    private fun segura(clave: String, url: String): String {
+        if (url.isBlank() || url.startsWith("https://", ignoreCase = true)) return url
+        if (BuildConfig.DEBUG && url.startsWith("http://", ignoreCase = true) && esLocal(url)) return url
+        Log.e(TAG, "$clave=$url rechazada: hace falta https:// (en depuración vale http:// a una IP local)")
+        return ""
+    }
+
+    /** IP privada (RFC 1918) o la propia unidad. Un nombre de host no cuenta. */
+    private fun esLocal(url: String): Boolean {
+        val host = url.substringAfter("://").substringBefore('/').substringBefore(':')
+        val o = host.split('.').mapNotNull { it.toIntOrNull() }
+        if (o.size != 4 || host.count { it == '.' } != 3) return false
+        return o[0] == 10 || o[0] == 127 ||
+            (o[0] == 192 && o[1] == 168) ||
+            (o[0] == 172 && o[1] in 16..31)
     }
 
     /**
@@ -154,11 +178,19 @@ object UploadConfig {
         rechazadoPor = motivo
     }
 
-    /** El prestado si sigue vivo; si no, el de upload.conf (stub de pruebas). */
-    fun token(): String =
-        prestado?.takeIf { System.currentTimeMillis() < prestadoHastaMillis }
-            ?: conf()["token"]?.takeIf { it.isNotBlank() }
-            ?: DEFAULT_TOKEN
+    /**
+     * El prestado si sigue vivo. Si no, solo en depuración, el de upload.conf (stub
+     * de pruebas). En release una credencial en claro en la sdcard no se acepta
+     * (COM-004): sin token prestado, vacío, y no se sube nada.
+     */
+    fun token(): String {
+        prestado?.takeIf { System.currentTimeMillis() < prestadoHastaMillis }?.let { return it }
+        if (!BuildConfig.DEBUG) {
+            if (conf().containsKey("token")) Log.w(TAG, "token= de $CONF_NAME ignorado: solo vale en depuración")
+            return ""
+        }
+        return conf()["token"]?.takeIf { it.isNotBlank() } ?: DEFAULT_TOKEN
+    }
 
     fun chunkBytes(): Int =
         conf()["chunk_bytes"]?.toIntOrNull()?.takeIf { it in 64 * 1024..64 * 1024 * 1024 }

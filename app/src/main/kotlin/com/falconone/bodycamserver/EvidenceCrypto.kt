@@ -57,11 +57,16 @@ object EvidenceCrypto {
     const val EXTENSION = ".fev"
 
     /**
-     * Si el MP4 en claro se borra tras cifrarlo.
+     * Si la unidad borra el claro (MP4 del incidente, el pre-roll del anillo y el
+     * JPG de las fotos) una vez entregado su `.fev`.
      *
-     * En `false` a propósito: EVD-007 (política de retención local) sigue pendiente
-     * de decisión del manager, y hoy la galería y [UploadService] leen el claro.
-     * Cuando se decida, es esta línea y nada más.
+     * No se borra al cifrar, sino cuando el servidor firma que tiene el `.fev`
+     * (`receipt-schema.md` §5, ver [EvidenceRetention]): hasta entonces el claro
+     * hace falta para la transcripción y el proxy, y es la única copia que se
+     * puede abrir en la unidad.
+     *
+     * En `false` a propósito: EVD-007 (política de retención local) la decide el
+     * manager. Cuando se decida, es esta línea y nada más.
      */
     const val DELETE_PLAINTEXT = false
 
@@ -145,10 +150,6 @@ object EvidenceCrypto {
                 "cifrado ${plain.name} → ${dest.name} (${size / 1024} KB, " +
                     "${sealed.elapsedMillis} ms, para ${sealed.recipients})"
             )
-
-            if (DELETE_PLAINTEXT && !plain.delete()) {
-                Log.w(TAG, "no se pudo borrar el claro ${plain.name}")
-            }
             sealed
         } catch (e: Exception) {
             Log.e(TAG, "fallo cifrando ${plain.name}: ${e.message}", e)

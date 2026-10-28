@@ -89,6 +89,11 @@ object SosNotifier {
     private fun enviar(ruta: String, cuerpo: JSONObject, reintentos: Int) {
         val base = UploadConfig.apiUrl()
         if (base.isBlank()) return
+        // Sin token prestado (en release no hay otro): el backend lo rechazaría.
+        if (UploadConfig.token().isBlank()) {
+            Log.w(TAG, "$ruta: sin credencial — no se avisa al backend")
+            return
+        }
         for (intento in 0..reintentos) {
             if (post(base + ruta, cuerpo)) return
             if (intento < reintentos) Thread.sleep(ESPERA_INICIAL_MILLIS shl intento)

@@ -64,7 +64,28 @@ object IncidentProxy {
     fun pending(incidentId: String): File? =
         EvidenceStore.proxyDir(incidentId)
             .listFiles { f -> f.isFile && f.name.endsWith(EvidenceCrypto.EXTENSION) }
-            ?.firstOrNull()
+            ?.firstOrNull { !deliveredMark(incidentId, it).isFile }
+
+    /**
+     * Entregado pero sin recibo que permita borrarlo (el stub no lo manda, o el
+     * servidor no lo aceptó como `accepted`): no se borra, pero tampoco vuelve a
+     * subirse en cada arranque. La marca va en almacenamiento privado porque
+     * guarda el recibo, que lleva la identidad de quien subió.
+     */
+    fun markDelivered(incidentId: String, fev: File, receipt: org.json.JSONObject?) {
+        runCatching {
+            deliveredMark(incidentId, fev).writeText(
+                org.json.JSONObject()
+                    .put("filename", fev.name)
+                    .put("receipt", receipt ?: org.json.JSONObject.NULL)
+                    .put("at_epoch_ms", System.currentTimeMillis())
+                    .toString(2)
+            )
+        }.onFailure { Log.w(TAG, "$incidentId: no se pudo marcar el proxy como entregado: ${it.message}") }
+    }
+
+    private fun deliveredMark(incidentId: String, fev: File): File =
+        File(EvidenceStore.privateDir(incidentId), "proxy_${fev.name}.delivered.json")
 
     private fun videoSizeOf(video: File): Pair<Int, Int>? {
         val retriever = MediaMetadataRetriever()

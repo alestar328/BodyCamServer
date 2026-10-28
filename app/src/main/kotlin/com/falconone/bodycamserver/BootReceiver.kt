@@ -18,6 +18,8 @@ class BootReceiver : BroadcastReceiver() {
             UploadService.resumePending(context)
             // Y las transcripciones que el apagado cortó (solo las marcadas pendientes).
             Transcriber.resumePending(context)
+            // Copia cifrada de los ficheros del modelo anterior (sin borrarlos).
+            LegacyEvidence.sealPending()
         }
     }
 }

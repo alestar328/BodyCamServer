@@ -13,7 +13,6 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.media.MediaRecorder
-import android.media.MediaScannerConnection
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
@@ -316,7 +315,7 @@ class RecordingActivity : ComponentActivity() {
     /**
      * Ensambla el incidente en un hilo propio y, al terminar, cifra el vídeo, hace
      * su proxy, escribe el manifest (ya sobre el vídeo único, con los hashes
-     * dentro), lo anuncia a la galería y desbloquea la subida. Va fuera del hilo
+     * dentro) y desbloquea la subida. Va fuera del hilo
      * principal: coser un incidente largo son segundos de I/O, el proxy tarda
      * aproximadamente lo que dura el vídeo, y el anillo ya está rearmándose por
      * debajo.
@@ -345,11 +344,7 @@ class RecordingActivity : ComponentActivity() {
                 IncidentProxy.make(id, it, proxyOf = sealed?.plainSha256 ?: EvidenceCrypto.sha256(it))
             }
             EvidenceStore.writeManifest(id, armedAt, trigger, stopped, sealed, proxy)
-            file?.let {
-                MediaScannerConnection.scanFile(
-                    applicationContext, arrayOf(it.absolutePath), arrayOf("video/mp4"), null
-                )
-            }
+            // Sin MediaScanner: la evidencia no aparece en la galería (25-oct-2026).
             mainHandler.post {
                 assembledIncidents.add(id)
                 maybeUploadAssembled(id)

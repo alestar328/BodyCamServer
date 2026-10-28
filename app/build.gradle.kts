@@ -102,9 +102,14 @@ android {
     }
 
     buildTypes {
+        // HTTP saliente en claro: solo en debug, para el stub de la LAN (COM-004).
+        debug {
+            manifestPlaceholders["usesCleartextTraffic"] = "true"
+        }
         release {
             signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = false
+            manifestPlaceholders["usesCleartextTraffic"] = "false"
         }
     }
 

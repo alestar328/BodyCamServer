@@ -153,6 +153,7 @@ class MainActivity : ComponentActivity() {
             // app sí ocurre siempre, así que es el disparador fiable.
             UploadService.resumePending(applicationContext)
             Transcriber.resumePending(applicationContext)
+            LegacyEvidence.sealPending()
         }
 
         registerReceiver(

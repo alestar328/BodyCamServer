@@ -123,6 +123,7 @@ class BindingAgente(private val context: Context) {
                 rank = json.optString("officer_rank").ifBlank { "-" },
                 badge = json.optString("officer_badge").ifBlank { declarado.substringBefore('.') },
                 userId = declarado,
+                bindingId = json.optString("binding_id").ifBlank { null },
             ),
             caducaEnMillis = caduca,
         )

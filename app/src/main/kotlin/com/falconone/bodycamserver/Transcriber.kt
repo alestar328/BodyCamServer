@@ -110,12 +110,36 @@ object Transcriber {
     /** Ya no hay nada que esperar: hecha (bien o mal) o sin trabajo. */
     fun terminada(incidentId: String): Boolean = estado(incidentId) != Estado.WORKING
 
+    /**
+     * Si todavía puede necesitar el vídeo en claro: en curso, en cola o con la marca
+     * de pendiente que sobrevive a un reinicio (antes de que [resumePending] la
+     * vuelva a encolar, [estado] no la ve).
+     */
+    fun necesitaElVideo(incidentId: String): Boolean =
+        !terminada(incidentId) || File(dirOf(incidentId), PENDING).isFile
+
     /** 0-100 si es la que está en curso, null si no. */
     fun progreso(incidentId: String): Int? = if (incidentId == current) progress else null
 
-    /** El JSON del contrato en claro: lo que se manda al teléfono (§7). */
-    fun plainJson(incidentId: String): File? =
-        dirOf(incidentId).listFiles { f -> f.name.endsWith(JSON_SUFFIX) }?.firstOrNull()
+    /**
+     * El JSON del contrato en claro: lo que se manda al teléfono (§7). Vive en el
+     * almacenamiento privado de la app y no en la sdcard: lleva el texto de lo que
+     * se habló (EVD-002, 25-oct-2026). Los de antes se mudan al leerlos.
+     */
+    fun plainJson(incidentId: String): File? {
+        val privado = privateDirOf(incidentId)
+        dirOf(incidentId).listFiles { f -> f.name.endsWith(JSON_SUFFIX) }?.forEach { viejo ->
+            runCatching {
+                val destino = File(privado, viejo.name)
+                if (!destino.isFile) viejo.copyTo(destino)
+                if (viejo.delete()) Log.i(TAG, "$incidentId: transcripción en claro pasa a almacenamiento privado")
+            }.onFailure { Log.e(TAG, "$incidentId: no se pudo mudar ${viejo.name}: ${it.message}") }
+        }
+        return privado.listFiles { f -> f.name.endsWith(JSON_SUFFIX) }?.firstOrNull()
+    }
+
+    private fun privateDirOf(incidentId: String): File =
+        File(EvidenceStore.privateDir(incidentId), DIR).also { it.mkdirs() }
 
     /** El `.fev` que se sube, si ya está cifrado. */
     fun sealed(incidentId: String): File? =
@@ -157,14 +181,16 @@ object Transcriber {
                 pending.delete()
                 return
             }
-            json = File(dir, media.name.removeSuffix(".mp4") + JSON_SUFFIX)
+            json = File(privateDirOf(incidentId), media.name.removeSuffix(".mp4") + JSON_SUFFIX)
             json.writeText(transcribe(incidentId, media).toString())
             Log.d(TAG, "$incidentId: transcripción escrita (${json.length()} B)")
         }
 
         // Cifrado. Si falla, la marca se queda y el siguiente arranque lo reintenta:
         // a diferencia del vídeo, la transcripción no sale nunca en claro.
-        if (sealed(incidentId) == null && EvidenceCrypto.seal(json) == null) {
+        // El .fev sí va a la sdcard, junto al resto de la evidencia cifrada.
+        if (sealed(incidentId) == null &&
+            EvidenceCrypto.seal(json, File(dir, json.name + EvidenceCrypto.EXTENSION)) == null) {
             Log.e(TAG, "$incidentId: no se pudo cifrar la transcripción — se reintentará")
             return
         }

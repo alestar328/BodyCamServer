@@ -20,12 +20,19 @@ data class Officer(
     val rank: String,
     val badge: String,
     val userId: String? = null,
+    /**
+     * `declaration_id` de la atadura firmada (`BIND-…`). Va en la subida como
+     * `binding_id` (upload-protocol.md §5.1): es con lo que el backend atribuye el
+     * incidente a quien lo grabó. Null sin atadura.
+     */
+    val bindingId: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("officer_name", name)
         .put("officer_rank", rank)
         .put("officer_badge", badge)
         .put("officer_user_id", userId ?: JSONObject.NULL)
+        .put("binding_id", bindingId ?: JSONObject.NULL)
 
     companion object {
         fun fromJson(json: JSONObject): Officer = Officer(
@@ -36,6 +43,8 @@ data class Officer(
             // texto "null", y el manifiesto acababa con un agente llamado "null".
             userId = if (json.isNull("officer_user_id")) null
                      else json.optString("officer_user_id").ifBlank { null },
+            bindingId = if (json.isNull("binding_id")) null
+                        else json.optString("binding_id").ifBlank { null },
         )
     }
 }

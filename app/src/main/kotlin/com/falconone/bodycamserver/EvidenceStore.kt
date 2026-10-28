@@ -15,9 +15,12 @@ private const val TAG = "FalconStore"
  * Dueño del layout en disco de la evidencia capturada.
  *
  *     FalconOne/buffer/            anillo pre-evento (SEG_<epoch>.mp4), se borra solo
- *     FalconOne/incidents/<id>/    evidencia promovida (<placa>_<fecha>_<hora>.mp4)
+ *     FalconOne/incidents/<id>/    evidencia promovida (<placa>_<fecha>_<hora>.mp4),
+ *                                  su .fev y manifest.json.fev
+ *     filesDir/incidents/<id>/     privado: manifest.json, officer.json, upload.json
+ *     FalconOne/photos/            fotos desde el 2026-10-25 (ver PhotoEvidence)
  *     FalconOne/VID_*.mp4          grabaciones del modelo anterior, intactas
- *     FalconOne/IMG_*.jpg          fotos, intactas
+ *     FalconOne/IMG_*.jpg          fotos del modelo anterior, intactas
  *
  * La regla que hace segura la eliminación automática: el anillo solo borra
  * dentro de buffer/. Una vez promovido, un segmento está fuera de su alcance
@@ -75,7 +78,14 @@ object EvidenceStore {
             val nomedia = File(it, ".nomedia")
             if (!nomedia.exists()) runCatching { nomedia.createNewFile() }
         }
-    val incidentsDir: File get() = File(root, "incidents").also { it.mkdirs() }
+    val incidentsDir: File
+        get() = File(root, "incidents").also {
+            it.mkdirs()
+            // .nomedia: la evidencia no es contenido de la galería. Sin esto el
+            // escáner de Android la indexa igual al arrancar (25-oct-2026).
+            val nomedia = File(it, ".nomedia")
+            if (!nomedia.exists()) runCatching { nomedia.createNewFile() }
+        }
 
     // ── Anillo pre-evento ─────────────────────────────────────────────────────
 
@@ -229,8 +239,40 @@ object EvidenceStore {
      */
     fun guardarOficial(incidentId: String, oficial: Officer) {
         pendienteDeAgente = incidentId.takeIf { oficial == SinAgente }
-        runCatching { File(incidentDir(incidentId), OFFICER_NAME).writeText(oficial.toJson().toString(2)) }
+        runCatching { File(privateDir(incidentId), OFFICER_NAME).writeText(oficial.toJson().toString(2)) }
             .onFailure { Log.e(TAG, "$incidentId: no se pudo guardar el agente: ${it.message}") }
+    }
+
+    // ── Metadatos en almacenamiento privado (EVD-002) ─────────────────────────
+    //
+    // officer.json y manifest.json llevan nombre, placa e identidad del agente. En
+    // la sdcard los lee cualquier app con permiso de almacenamiento y cualquiera
+    // con adb, así que van en filesDir, que solo ve esta app. En la sdcard queda
+    // solo manifest.json.fev, cifrado igual que la evidencia: es lo que se sube.
+    // Los incidentes de antes de este cambio se mudan solos la primera vez que se
+    // leen (ver [migrar]).
+
+    private const val PRIVATE_DIR = "incidents"
+
+    /** Carpeta privada del incidente, en filesDir. Se crea al consultarla. */
+    fun privateDir(incidentId: String): File =
+        File(File(FalconApp.context.filesDir, PRIVATE_DIR), incidentId).also { it.mkdirs() }
+
+    /**
+     * Mueve [name] de la carpeta del incidente en la sdcard a la privada, si aún
+     * está allí. Copia y borra, no renameTo: son sistemas de ficheros distintos.
+     */
+    private fun migrar(incidentId: String, name: String): File {
+        val privado = File(privateDir(incidentId), name)
+        val publico = File(File(incidentsDir, incidentId), name)
+        if (publico.isFile) {
+            runCatching {
+                if (!privado.isFile) publico.copyTo(privado)
+                if (!publico.delete()) Log.w(TAG, "$incidentId: no se pudo borrar ${publico.name} de la sdcard")
+                else Log.i(TAG, "$incidentId: ${publico.name} pasa a almacenamiento privado")
+            }.onFailure { Log.e(TAG, "$incidentId: no se pudo mudar ${publico.name}: ${it.message}") }
+        }
+        return privado
     }
 
     /**
@@ -252,7 +294,7 @@ object EvidenceStore {
      * ató, y no se les inventa otro.
      */
     fun oficialDe(incidentId: String): Officer =
-        runCatching { Officer.fromJson(JSONObject(File(File(incidentsDir, incidentId), OFFICER_NAME).readText())) }
+        runCatching { Officer.fromJson(JSONObject(migrar(incidentId, OFFICER_NAME).readText())) }
             .getOrDefault(SinAgente)
 
     private const val PROXY_DIR = "proxy"
@@ -387,6 +429,7 @@ object EvidenceStore {
             put("officer_rank", oficial.rank)
             put("officer_badge", oficial.badge)
             put("officer_user_id", oficial.userId ?: JSONObject.NULL)
+            put("binding_id", oficial.bindingId ?: JSONObject.NULL)
             put("armed_at_epoch_ms", armedAtMillis)
             put("trigger_epoch_ms", triggerMillis)
             put("stopped_epoch_ms", stoppedMillis)
@@ -404,21 +447,7 @@ object EvidenceStore {
             // de cómo se haya cifrado; sha256_cipher permite verificar la subida sin
             // tener ninguna clave. recipients dice quién puede volver a abrirlo.
             // Formato del .fev: docs/CRYPTO-FORMAT.md.
-            sealed?.let { s ->
-                put("crypto", JSONObject().apply {
-                    put("format", "FEVD1")
-                    put("algorithm", "AES-256-GCM")
-                    put("chunk_bytes", EvidenceCrypto.CHUNK)
-                    put("encrypted_filename", s.file.name)
-                    put("encrypted_bytes", s.cipherBytes)
-                    put("sha256_plain", s.plainSha256)
-                    put("sha256_cipher", s.cipherSha256)
-                    put("plain_bytes", s.plainBytes)
-                    put("plain_retained", !EvidenceCrypto.DELETE_PLAINTEXT)
-                    put("elapsed_ms", s.elapsedMillis)
-                    put("recipients", JSONArray(s.recipients))
-                })
-            }
+            sealed?.let { put("crypto", cryptoBlock(it)) }
 
             // Copia ligera para el backend, hecha del original. No es evidencia:
             // proxy_of es el sha256_plain del original, que es lo que las enlaza.
@@ -436,17 +465,78 @@ object EvidenceStore {
             }
         }
 
-        try {
-            File(incidentDir(incidentId), MANIFEST_NAME)
-                .writeText(manifest.toString(2))
-            Log.d(TAG, "manifest escrito para $incidentId (${segments.size} segmentos)")
+        saveManifest(incidentId, manifest)
+        Log.d(TAG, "manifest escrito para $incidentId (${segments.size} segmentos)")
+    }
+
+    /**
+     * Anota en el manifest un cifrado que llegó tarde: el vídeo no se pudo cifrar
+     * al cerrar el incidente y UploadService lo ha reintentado antes de subirlo.
+     */
+    fun addCrypto(incidentId: String, sealed: EvidenceCrypto.Sealed): Boolean {
+        val file = manifestOf(incidentId) ?: return false
+        return runCatching {
+            val manifest = JSONObject(file.readText()).put("crypto", cryptoBlock(sealed))
+            saveManifest(incidentId, manifest)
+        }.onFailure { Log.e(TAG, "$incidentId: no se pudo anotar el cifrado: ${it.message}") }
+            .getOrDefault(false)
+    }
+
+    private fun cryptoBlock(s: EvidenceCrypto.Sealed) = JSONObject().apply {
+        put("format", "FEVD1")
+        put("algorithm", "AES-256-GCM")
+        put("chunk_bytes", EvidenceCrypto.CHUNK)
+        put("encrypted_filename", s.file.name)
+        put("encrypted_bytes", s.cipherBytes)
+        put("sha256_plain", s.plainSha256)
+        put("sha256_cipher", s.cipherSha256)
+        put("plain_bytes", s.plainBytes)
+        put("plain_retained", !EvidenceCrypto.DELETE_PLAINTEXT)
+        put("elapsed_ms", s.elapsedMillis)
+        put("recipients", JSONArray(s.recipients))
+    }
+
+    /**
+     * El claro va a la carpeta privada; a la sdcard, solo su `.fev`. Se vuelve a
+     * cifrar en cada escritura: un `.fev` de una versión anterior del manifest no
+     * diría lo mismo que el claro. Si el cifrado falla, no queda `.fev` viejo y la
+     * subida usará el claro (por HTTPS) mientras el backend no exija el cifrado.
+     */
+    private fun saveManifest(incidentId: String, manifest: JSONObject): Boolean {
+        val plain = File(privateDir(incidentId), MANIFEST_NAME)
+        return try {
+            plain.writeText(manifest.toString(2))
+            val fev = sealedManifestFile(incidentId)
+            fev.delete()
+            if (EvidenceCrypto.seal(plain, fev) == null) {
+                Log.e(TAG, "$incidentId: no se pudo cifrar el manifest")
+            }
+            true
         } catch (e: Exception) {
             Log.e(TAG, "no se pudo escribir el manifest de $incidentId: ${e.message}")
+            false
         }
     }
 
+    /** Manifest en claro, en almacenamiento privado. */
     fun manifestOf(incidentId: String): File? =
-        File(File(incidentsDir, incidentId), MANIFEST_NAME).takeIf { it.isFile }
+        migrar(incidentId, MANIFEST_NAME).takeIf { it.isFile }
+            ?.also { if (!sealedManifestFile(incidentId).isFile) resealManifest(incidentId, it) }
+
+    /** Copia cifrada del manifest, en la carpeta del incidente de la sdcard. */
+    fun sealedManifest(incidentId: String): File? =
+        sealedManifestFile(incidentId).takeIf { it.isFile }
+
+    private fun sealedManifestFile(incidentId: String): File =
+        File(File(incidentsDir, incidentId), MANIFEST_NAME + EvidenceCrypto.EXTENSION)
+
+    /** Un manifest mudado de la sdcard no tenía `.fev`: se le hace la primera vez. */
+    private fun resealManifest(incidentId: String, plain: File) {
+        if (!File(incidentsDir, incidentId).isDirectory) return
+        if (EvidenceCrypto.seal(plain, sealedManifestFile(incidentId)) == null) {
+            Log.e(TAG, "$incidentId: no se pudo cifrar el manifest mudado")
+        }
+    }
 
     fun incidentSizeBytes(incidentId: String): Long =
         incidentSegments(incidentId).sumOf { it.length() }

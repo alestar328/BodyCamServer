@@ -77,6 +77,9 @@ object ChunkedUploader {
     /** 403 de una sesión válida a la que le falta el alcance `video.upload`. */
     private const val REJECTION_SCOPE = "insufficient_scope"
 
+    /** `peripheral_revoked` / `peripheral_not_enrolled`: el 403 es de la unidad. */
+    private const val REJECTION_PERIPHERAL = "peripheral_"
+
     /**
      * Resultado de un intento completo de subida.
      *
@@ -97,7 +100,33 @@ object ChunkedUploader {
          * null si falló por otra cosa. Es lo que se le cuenta al teléfono.
          */
         val rejection: String? = null,
+        /**
+         * El recibo firmado por el servidor (`receipt-schema.md`), tal cual llegó en
+         * `GET /status`. Null si el servidor no lo manda (el stub, un backend
+         * antiguo) o si la subida no terminó.
+         */
+        val receipt: JSONObject? = null,
     )
+
+    /**
+     * Si el recibo autoriza a borrar la copia local de lo subido
+     * (`receipt-schema.md` §5): `status == accepted` y el hash que recibió el
+     * servidor es el que la unidad calculó sobre lo que mandó. `verified` a secas
+     * ya no basta, y sin recibo nunca se borra.
+     */
+    fun permiteBorrar(receipt: JSONObject?, sha256Cipher: String): Boolean =
+        receipt != null &&
+            receipt.optString("status") == "accepted" &&
+            receipt.optString("sha256_received").equals(sha256Cipher, ignoreCase = true)
+
+    /** El recibo contradice el hash propio: incidente de integridad, como `verified=false`. */
+    fun falloDeIntegridad(outcome: Outcome, sha256Cipher: String): Boolean {
+        if (outcome.verified == false) return true
+        val r = outcome.receipt ?: return false
+        if (r.optString("status") == "integrity_failed") return true
+        val recibido = r.optString("sha256_received")
+        return recibido.isNotBlank() && !recibido.equals(sha256Cipher, ignoreCase = true)
+    }
 
     /**
      * Sube [file] y no vuelve hasta entregarlo o agotar los reintentos.
@@ -116,6 +145,9 @@ object ChunkedUploader {
     ): Outcome {
         if (!file.isFile) return Outcome(false, null, null, 0, "no existe ${file.name}")
         if (!UploadConfig.enabled()) return Outcome(false, null, null, 0, "subida no configurada")
+        // En release no hay token de upload.conf (COM-004): sin el prestado por el
+        // teléfono no hay con qué, y mandar "Bearer " vacío solo daría otro 401.
+        if (UploadConfig.token().isBlank()) return Outcome(false, null, null, 0, "sin credencial")
 
         val total = file.length()
         val chunk = UploadConfig.chunkBytes()
@@ -166,10 +198,11 @@ object ChunkedUploader {
                 }
 
                 if (at >= total) {
-                    val verified = verify(url)
+                    val (verified, receipt) = verify(url)
                     UploadSessions.forget(fingerprint)
-                    Log.d(TAG, "${file.name} entregado — verificación: ${describe(verified)}")
-                    return Outcome(true, verified, url, sent)
+                    Log.d(TAG, "${file.name} entregado — verificación: ${describe(verified)}" +
+                        (receipt?.let { ", recibo ${it.optString("status")}" } ?: ", sin recibo"))
+                    return Outcome(true, verified, url, sent, receipt = receipt)
                 }
 
                 val end = minOf(at + chunk, total)
@@ -195,7 +228,11 @@ object ChunkedUploader {
                     // El token se suelta solo si el backend dice que es él el que no
                     // vale. insufficient_scope es una sesión buena sin permiso de
                     // subida, y un 401/403 sin motivo puede venir de un proxy.
-                    if (rechazo != REJECTION_UNKNOWN && rechazo != REJECTION_SCOPE) {
+                    // Tampoco con el 403 de la unidad (peripheral_*): es la cámara la
+                    // que no está dada de alta o está revocada, no la sesión
+                    // (contrato del 2026-10-16).
+                    if (rechazo != REJECTION_UNKNOWN && rechazo != REJECTION_SCOPE &&
+                        !rechazo.startsWith(REJECTION_PERIPHERAL)) {
                         UploadConfig.rechazar(token, rechazo)
                     }
                     return Outcome(false, null, url, sent, e.message, rechazo)
@@ -322,18 +359,19 @@ object ChunkedUploader {
      * implementa: un backend que solo hable tus estándar sigue funcionando, solo
      * que sin confirmación de integridad.
      */
-    private fun verify(url: String): Boolean? {
+    private fun verify(url: String): Pair<Boolean?, JSONObject?> {
         val conn = open(URL("$url/status"), "GET")
         return try {
             if (conn.responseCode != 200) {
                 Log.w(TAG, "el servidor no implementa /status (${conn.responseCode})")
-                return null
+                return null to null
             }
             val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-            if (json.isNull("verified")) null else json.getBoolean("verified")
+            val verified = if (json.isNull("verified")) null else json.getBoolean("verified")
+            verified to json.optJSONObject("receipt")
         } catch (e: Exception) {
             Log.w(TAG, "no se pudo leer el estado de la subida: ${e.message}")
-            null
+            null to null
         } finally {
             conn.disconnect()
         }

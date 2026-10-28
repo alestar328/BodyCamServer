@@ -10,6 +10,54 @@ están en `SEGUIMIENTO.md` y el detalle técnico, en los mensajes de commit.
 
 ---
 
+## 2026-10-25 — Cifrado de la evidencia según la Security Feature List (rama `dev_cifrado`)
+
+Encargo de la sesión del backend (aeria-nexus-backend-b5), pedido por el usuario.
+Hecho sobre el commit `d5ca753` (Whisper), en la rama nueva `dev_cifrado`. **Compila en
+debug y en release; sin probar en la W1** (no estaba conectada) **ni contra el stub**.
+Contrato: aeria-contracts, CHANGELOG 2026-10-25 (2) y (3).
+
+- **CRY-002, fotos:** `PhotoEvidence.kt`. Van a `FalconOne/photos/` (con `.nomedia`, sin
+  MediaScanner), se cifran a `.jpg.fev` y se suben por tus como un incidente cada una
+  (`<BWC>/IMG_<fecha>_<hora>`, `media_type=photo`). Retirado el multipart antiguo.
+- **CRY-001/COM-003:** nunca `crypto_format=none`. Si falta el `.fev`, UploadService cifra
+  antes de subir. Si vuelve a fallar, el incidente espera al siguiente arranque.
+- **EVD-002:** `manifest.json`, `officer.json` y `upload.json` pasan a `filesDir`
+  (`FalconApp` da el contexto a EvidenceStore). En la sdcard queda `manifest.json.fev`, que
+  es lo que se sube. Lo antiguo se muda solo al leerlo.
+- **COM-002/AUTH-002:** en release el FileServer solo sirve `/preview/stream`. Nuevo
+  comando BT `PREVIEW_TOKEN` (solo con canal cifrado), con un token de un solo uso para
+  `?token=`. **No se exige todavía** (`EXIGIR_TOKEN_VISOR=false`) hasta que lo mande el
+  teléfono (encargado a aerianexusprototype-79).
+- **COM-004:** en release, `http://` descartado en `base_url`/`api_url`,
+  `usesCleartextTraffic=false` y nada de `token=` de upload.conf. En debug vale `http://`
+  a una IPv4 privada.
+- **EVD-007:** el borrado del claro ya no ocurre al cifrar. Lo decide `EvidenceRetention`
+  con el recibo firmado (`accepted` y hash propio) y detrás de `DELETE_PLAINTEXT`, que
+  **sigue a false**. El proxy se borra con la misma regla.
+- **Contrato del 16-oct, ya implementado:**
+  - `binding_id` en la metadata y en el manifest;
+  - `uploaded_at` con el desfase real;
+  - 403 `peripheral_*` sin soltar el token;
+  - el recibo se guarda entero.
+
+**Extras aceptados por el backend** (CHANGELOG 2026-10-25 (4)):
+- La transcripción en claro pasa a `filesDir`; en la sdcard solo queda su `.fev`.
+- La evidencia sale de la galería: sin MediaScanner y con `.nomedia` en `incidents/`.
+- Ficheros del modelo anterior (`IMG_*.jpg`, `VID_*.mp4`): **no se borran**.
+  `LegacyEvidence` los lista en el log y les pone al lado una copia `.fev` al arrancar.
+  Se consultan por BT con `LEGACY_LIST`.
+
+**Pendiente:**
+- Probar todo en la W1 contra el stub y contra el backend.
+- Salir del modo transición BT (COM-001) cuando el canal v2 esté probado con el
+  teléfono. Sin prisa, según el backend.
+- Agora: esperar al contrato del backend.
+- Decidir qué se hace con el claro de los ficheros antiguos: lo decide el usuario o el
+  manager.
+
+---
+
 ## 2026-10-10 — Cierre: alta de la unidad y atadura, hablado con el backend. Sin código
 
 Entrada de cierre de jornada. **En este repo no se ha tocado código el 9 y 10-oct por

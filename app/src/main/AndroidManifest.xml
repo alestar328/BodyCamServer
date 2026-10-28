@@ -28,15 +28,17 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
     <application
+        android:name=".FalconApp"
         android:label="FalconOne Server"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:usesCleartextTraffic="true">
-        <!-- usesCleartextTraffic: con targetSdk 28 el HTTP en claro sale bloqueado
-             por defecto, y la subida por bloques se desarrolla contra el stub de
-             tools/tus_stub_server.py, que va por HTTP en la LAN. La app ya sirve
-             HTTP sin cifrar (NanoHTTPD) en esa misma red.
-             TODO: quitar esto cuando la subida apunte al endpoint HTTPS de Nexus. -->
+        android:usesCleartextTraffic="${usesCleartextTraffic}">
+        <!-- usesCleartextTraffic: sale de build.gradle.kts, true en debug y false en
+             release (COM-004). En debug la subida se prueba contra el stub de
+             tools/tus_stub_server.py, que va por HTTP en la LAN. En release el
+             sistema bloquea cualquier HTTP saliente, y UploadConfig además
+             rechaza las direcciones http://. El servidor NanoHTTPD no es tráfico
+             saliente y no le afecta. -->
 
         <!-- singleTop: las órdenes de mantenimiento llegan por `am start` con extras
              (ver DeviceOwner.atenderOrdenDeMantenimiento). Sin esto, con la app ya abierta

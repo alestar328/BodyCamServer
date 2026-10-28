@@ -550,6 +550,7 @@ class BtServerService : Service() {
         if (raw.startsWith("BIND") || raw.startsWith("UNBIND")) return procesarAtadura(raw)
         // Antes del log: la línea lleva una credencial.
         if (raw.startsWith("TOKEN")) return procesarToken(raw)
+        if (raw == Cmd.PREVIEW_TOKEN) return procesarTokenDeVisor()
 
         Log.d(TAG, "CMD: $raw")
         val parts = raw.split(":")
@@ -678,6 +679,8 @@ class BtServerService : Service() {
             // saca de la cola de reintentos (ver UploadCancel).
 
             Cmd.UPLOAD_LIST -> Rsp.uploads(UploadCancel.resumen())
+
+            Cmd.LEGACY_LIST -> Rsp.legacy(LegacyEvidence.listJson())
 
             Cmd.TRANSCRIPT -> {
                 val id = parts.getOrNull(1)
@@ -810,6 +813,16 @@ class BtServerService : Service() {
         // Lo que esperaba credencial sale ahora, sin esperar al siguiente arranque.
         UploadService.resumePending(applicationContext)
         return "TOKEN_OK\n"
+    }
+
+    /**
+     * `PREVIEW_TOKEN` → `PREVIEW_TOKEN:<token>:<segundos>`, la llave de un solo uso
+     * de `GET /preview/stream?token=` (AUTH-002, ver [PreviewToken]). Solo por el
+     * canal cifrado: en claro, cualquiera que escuche el Bluetooth abriría el visor.
+     */
+    private fun procesarTokenDeVisor(): String {
+        if (canal == null) return "PREVIEW_TOKEN_FAIL:hace falta el canal cifrado (emparejamiento v2)\n"
+        return "PREVIEW_TOKEN:${PreviewToken.emitir()}:${PreviewToken.VIGENCIA_MS / 1000}\n"
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
