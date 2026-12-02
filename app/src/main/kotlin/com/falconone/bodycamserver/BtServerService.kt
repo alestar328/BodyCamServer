@@ -336,7 +336,9 @@ class BtServerService : Service() {
      */
     private val bateriaReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            LedSignals.actualizarBateria(porcentajeBateria(intent))
+            val nivel = porcentajeBateria(intent)
+            LedSignals.actualizarBateria(nivel)
+            Bateria.actualizar(intent, nivel)
         }
     }
 
@@ -348,8 +350,11 @@ class BtServerService : Service() {
         LedSignals.apagando = false   // se levanta al apagar la unidad; aquí ya no toca
         // `ACTION_BATTERY_CHANGED` es sticky: registrarse devuelve ya el último, así
         // que el LED arranca con el color de carga en vez de con el de "desconocido".
-        LedSignals.actualizarBateria(porcentajeBateria(
-            registerReceiver(bateriaReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))))
+        registerReceiver(bateriaReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED)).let {
+            val nivel = porcentajeBateria(it)
+            LedSignals.actualizarBateria(nivel)
+            Bateria.actualizar(it, nivel)
+        }
         LedSignals.refresh()  // pinta por estado real — evita pisar el azul de buffer o dejar colores pegados del firmware
         FileServerService.start()
         acquireWakeLock()
@@ -364,15 +369,30 @@ class BtServerService : Service() {
         }
         // El micro del SOS no lo abre una pulsación, así que nadie más manda el ON.
         LivestreamService.onMicDelSosAbierto = { send(Ntf.PTT_ON) }
+        DirectoSupervision.enviar = { linea -> send(linea) }
         // Transcripción hecha: el teléfono la pide y la enseña (TRANSCRIPT-FORMAT §7).
         // Sin cliente conectado send() no escribe nada; la recoge al reconectar por UPLOAD_LIST.
         Transcriber.onReady = { id -> send(Ntf.transcriptReady(id)) }
         // Subida rechazada por la credencial: el agente lo ve en el teléfono, que en
         // la unidad no cabe. Sin cliente, lo recoge al reconectar por UPLOAD_LIST.
         UploadService.onRejected = { id, motivo -> send(Ntf.uploadRejected(id, motivo)) }
+        // Cómo va la subida, sin que el teléfono pregunte. Sin teléfono no se pierde:
+        // al conectar, UPLOAD_LIST trae el mismo estado en cada entrada.
+        ProgresoSubida.alCambiar = {
+            // Una línea por aviso, para cotejar con el teléfono: incidente, % y estado,
+            // y si había a quién mandarlo y por qué canal. Nada de la evidencia.
+            Log.i(TAG, "UPLOAD_PROGRESS ${it.id} ${it.porcentaje}% ${it.situacion.wire}" +
+                (if (it.motivo.isNotEmpty()) " (${it.motivo})" else "") +
+                " → ${if (output == null) "sin teléfono" else if (canal != null) "v2" else "en claro"}")
+            send(Ntf.uploadProgress(it))
+        }
+        // Anclas, renovación del certificado y retirada (credential-lifecycle.md).
+        CicloDeVida.programar(this)
         registerReceiver(apagadoReceiver, ApagadoReceiver.filtro())
         registerReceiver(sideKeyReceiver, IntentFilter("android.intent.action.SIDE_KEY_INTENT"))
         registerReceiver(smokeKeyReceiver, IntentFilter().apply { smokeKeyActions.forEach { addAction(it) } })
+        // Al enchufar al PC se publica el índice que lee AeriaDescarga.exe (DescargaPc).
+        registerReceiver(DescargaPc.receptor, DescargaPc.filtro)
         acquireWifiLock()
         connectivityHandler.post(connectivityChecker)
         // La unidad escucha el canal todo el tiempo, para que el PTT de los teléfonos
@@ -380,7 +400,13 @@ class BtServerService : Service() {
         executor.execute { LivestreamService.escuchar(applicationContext) }
         // Medicion de bateria de la escucha (2026-09-14). Se registra en el contexto de
         // la aplicacion para que sobreviva a un reinicio del servicio.
-        if (BuildConfig.DEBUG) SondaEscuchaPtt.registrar(applicationContext)
+        if (BuildConfig.DEBUG) {
+            SondaEscuchaPtt.registrar(applicationContext)
+            SondaDirecto.registrar(applicationContext)
+            DirectoSupervision.registrarPrueba(applicationContext)
+            PruebaDirecto.registrar(applicationContext)
+            CalidadGrabacion.registrarDebug(applicationContext)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -410,9 +436,11 @@ class BtServerService : Service() {
         try { unregisterReceiver(bateriaReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(sideKeyReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(smokeKeyReceiver) } catch (_: Exception) {}
+        try { unregisterReceiver(DescargaPc.receptor) } catch (_: Exception) {}
         // Desarmar del todo: disarm sella el incidente en curso si lo hay.
         if (RecordingActivity.isHoldingCamera) RecordingActivity.disarm(this)
         connectedClient = null
+        PosicionGnss.parar(applicationContext)
         closeConnections()
         if (wifiLock.isHeld) wifiLock.release()
         wakeLock.release()
@@ -448,6 +476,8 @@ class BtServerService : Service() {
                 output = socket.outputStream
                 val device = socket.remoteDevice
                 connectedClient = device.name?.let { "$it (${device.address})" } ?: device.address
+                // GNSS solo con teléfono: el STATUS que lleva la posición solo sale entonces.
+                android.os.Handler(android.os.Looper.getMainLooper()).post { PosicionGnss.arrancar(applicationContext) }
                 Log.d(TAG, "Client connected: ${device.address}")
                 updateNotification("Teléfono conectado: $connectedClient")
                 LedSignals.refresh()
@@ -494,6 +524,7 @@ class BtServerService : Service() {
             }
         } finally {
             connectedClient = null
+            android.os.Handler(android.os.Looper.getMainLooper()).post { PosicionGnss.parar(applicationContext) }
             canal = null
             emparejamiento = null
             // La atadura no sobrevive al enlace: mientras no hay telefono, la
@@ -550,7 +581,11 @@ class BtServerService : Service() {
         if (raw.startsWith("BIND") || raw.startsWith("UNBIND")) return procesarAtadura(raw)
         // Antes del log: la línea lleva una credencial.
         if (raw.startsWith("TOKEN")) return procesarToken(raw)
+        // Antes del log también: llevan el token y la clave del canal.
+        if (raw.startsWith("AGTOKEN:") || raw.startsWith("AGKEY:")) return procesarAgora(raw)
         if (raw == Cmd.PREVIEW_TOKEN) return procesarTokenDeVisor()
+        // Antes del log: LIVE_START lleva el token del canal del directo.
+        if (raw.startsWith("${Cmd.LIVE_START}:") || raw.startsWith("${Cmd.LIVE_STOP}:")) return procesarDirecto(raw)
 
         Log.d(TAG, "CMD: $raw")
         val parts = raw.split(":")
@@ -640,6 +675,8 @@ class BtServerService : Service() {
                 LivestreamService.isMicEnabled,
                 BodycamIdentity.uidAgora(this),
                 BodycamIdentity.bwcId(this),
+                // La posición nunca viaja en claro: sin canal v2 no va.
+                gps = if (canal != null) PosicionGnss.paraStatus() else null,
             )
 
             Cmd.STREAM_START -> {
@@ -709,7 +746,7 @@ class BtServerService : Service() {
                     else -> {
                         // Vuelve a la cola en el momento, sin esperar al siguiente
                         // arranque: quien lo pide está mirando el teléfono ahora.
-                        UploadService.startIncident(applicationContext, id)
+                        UploadService.encolar(applicationContext, id)
                         Rsp.ok("${Cmd.UPLOAD_RESUME}:$id")
                     }
                 }
@@ -748,9 +785,13 @@ class BtServerService : Service() {
         return when {
             raw.startsWith("AUTH_HELLO") -> enCurso.responderASaludo(raw)
             raw.startsWith("AUTH_PROOF") ->
-                enCurso.responderAPrueba(raw, BodycamIdentity.anclaDeConfianza(this)).also {
+                enCurso.responderAPrueba(raw, BodycamIdentity.anclasDeConfianza(this)).also {
                     // Otro teléfono: el token que quedara es de la sesión del anterior.
-                    enCurso.telefonoAutenticado?.let { tel -> UploadConfig.retirarSiNoEsDe(tel) }
+                    enCurso.telefonoAutenticado?.let { tel ->
+                        UploadConfig.retirarSiNoEsDe(tel)
+                        // Con un teléfono al lado suele haber red: anclas al día.
+                        CicloDeVida.trasEmparejar(this)
+                    }
                 }
             else -> Rsp.error("Paso de emparejamiento desconocido")
         }
@@ -771,7 +812,7 @@ class BtServerService : Service() {
             return "BIND_FAIL:el telefono no se ha acreditado\n"
         }
 
-        val ancla = BodycamIdentity.anclaDeUsuario(this)
+        val ancla = BodycamIdentity.anclasDeUsuario(this)
         return if (raw.startsWith("UNBIND")) {
             actual.deshacer(raw, ancla, enCurso.certificadoDelTelefono)
         } else {
@@ -813,6 +854,45 @@ class BtServerService : Service() {
         // Lo que esperaba credencial sale ahora, sin esperar al siguiente arranque.
         UploadService.resumePending(applicationContext)
         return "TOKEN_OK\n"
+    }
+
+    /**
+     * `AGTOKEN:` y `AGKEY:` (sos-and-proxy.md §2.7): token y clave del canal de
+     * Agora. Solo de un teléfono acreditado y por el canal cifrado v2, nunca en
+     * modo transición: la clave en claro dejaría oír el canal a cualquiera.
+     * Contesta `AGTOKEN_OK` / `AGKEY_OK` o `..._FAIL:<motivo>`.
+     */
+    private fun procesarAgora(raw: String): String {
+        val tipo = raw.substringBefore(':')
+        if (emparejamiento?.telefonoAutenticado == null) return "${tipo}_FAIL:el telefono no se ha acreditado\n"
+        if (canal == null) return "${tipo}_FAIL:hace falta el canal cifrado (emparejamiento v2)\n"
+        return if (tipo == "AGTOKEN") {
+            AgoraCredenciales.recibirToken(raw)?.let { "AGTOKEN_FAIL:$it\n" }
+                ?: "AGTOKEN_OK\n".also { LivestreamService.renovarToken() }
+        } else {
+            AgoraCredenciales.recibirClave(raw)?.let { "AGKEY_FAIL:$it\n" }
+                ?: "AGKEY_OK\n".also { LivestreamService.revisarClave() }
+        }
+    }
+
+    /**
+     * Directo de supervisión (live-view.md §5). Solo de un teléfono acreditado y por
+     * el canal cifrado: abre la cámara de la unidad a un admin sin que el agente
+     * confirme nada. Las respuestas asíncronas salen por [DirectoSupervision.enviar].
+     */
+    private fun procesarDirecto(raw: String): String {
+        val id = raw.split(":").getOrNull(1).orEmpty()
+        if (emparejamiento?.telefonoAutenticado == null || canal == null) {
+            Log.w(TAG, "${raw.substringBefore(':')} sin canal cifrado: rechazado")
+            return "LIVE_FAIL:$id:error\n"
+        }
+        return if (raw.startsWith("${Cmd.LIVE_STOP}:")) {
+            Log.d(TAG, "CMD: $raw")
+            DirectoSupervision.parar(raw)
+        } else {
+            Log.d(TAG, "CMD: LIVE_START:$id:… (token fuera del log)")
+            DirectoSupervision.iniciar(applicationContext, raw)
+        }
     }
 
     /**

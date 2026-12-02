@@ -36,6 +36,11 @@ object Cmd {
     // ── Transcripción (docs/TRANSCRIPT-FORMAT.md §7) ──────────────────────────
     // El agente la lee en el teléfono: la pantalla de la unidad no da para texto.
     const val TRANSCRIPT    = "TRANSCRIPT"    // TRANSCRIPT:INC_000032 — el JSON en una línea
+
+    // ── Directo de supervisión (aeria-contracts/live-view.md §5) ──────────────
+    // Respuestas: LIVE_OK:<id>, LIVE_FAIL:<id>:<motivo>, LIVE_ENDED:<id>:<motivo>.
+    const val LIVE_START    = "LIVE_START"    // LIVE_START:<id>:<s>:<audio 0/1>:<canal>:<token>
+    const val LIVE_STOP     = "LIVE_STOP"     // LIVE_STOP:<id>
 }
 
 const val FILE_SERVER_PORT = 8080
@@ -69,6 +74,14 @@ object Ntf {
      * [motivo] es el `code` de iam-session.md §5.7, o `unauthorized` si no vino.
      */
     fun uploadRejected(incidentId: String, motivo: String) = "UPLOAD_REJECTED:$incidentId:$motivo\n"
+
+    /**
+     * Cómo va una subida, sin que el teléfono pregunte (2026-12-02):
+     * `UPLOAD_PROGRESS:INC_000032:45:uploading` o `…:retrying:network`. El motivo
+     * solo va cuando lo hay. Se manda en cada cambio de estado y cada 5 % al subir.
+     */
+    fun uploadProgress(e: ProgresoSubida.Estado) =
+        "UPLOAD_PROGRESS:${e.id}:${e.porcentaje}:${e.situacion.wire}${if (e.motivo.isNotEmpty()) ":${e.motivo}" else ""}\n"
 }
 
 // Respuestas que envía la bodycam al teléfono
@@ -106,14 +119,31 @@ object Rsp {
                 """"pending":${!entregado && !cancelado},""" +
                 """"rejected":"${UploadService.rejection(id).orEmpty()}",""" +
                 // Para que el teléfono sepa qué transcripciones pedir al reconectar.
-                """"transcript":"${Transcriber.estado(id).wire}"}"""
+                """"transcript":"${Transcriber.estado(id).wire}",""" +
+                // La subida en curso o el último resultado de esta sesión (2026-12-02).
+                progresoDe(id)
         }
         return "UPLOADS:[$cuerpo]\n"
+    }
+
+    /**
+     * Cierre de cada entrada de `UPLOADS`: `"upload_state"` es "" si esta sesión de la
+     * app no ha intentado subirlo, o el último estado (`closing`, `uploading`, `retrying`,
+     * `paused`, `waiting_charge`, `delivered`, `cancelled`, `rejected`, `failed`); `"progress"`, el %
+     * del vídeo (0 sin dato), y `"upload_error"`, el motivo corto o "". Aditivo.
+     */
+    internal fun progresoDe(id: String, e: ProgresoSubida.Estado? = ProgresoSubida.actual): String {
+        val mio = e?.takeIf { it.id == id }
+        return """"upload_state":"${mio?.situacion?.wire.orEmpty()}",""" +
+            """"progress":${mio?.porcentaje ?: 0},""" +
+            """"upload_error":"${mio?.motivo.orEmpty()}"}"""
     }
 
     // unit_id: las líneas de incidente (UPLOAD_LIST, TRANSCRIPT*) solo llevan INC_xxx,
     // que se repite en cada unidad. Con esto el teléfono sabe de qué W1 son sin
     // depender del emparejamiento autenticado, que la W1 del piloto no hace.
-    fun status(recording: Boolean, battery: Int, storage: Long, wifi: Boolean, api: Boolean, ip: String, streaming: Boolean, preview: Boolean, armed: Boolean, captureState: String, ptt: Boolean, streamUid: Int, unitId: String) =
-        "STATUS:{\"recording\":$recording,\"battery\":$battery,\"storage_mb\":$storage,\"wifi\":$wifi,\"api\":$api,\"file_server_ip\":\"$ip\",\"file_server_port\":$FILE_SERVER_PORT,\"streaming\":$streaming,\"stream_uid\":$streamUid,\"stream_channel\":\"$AGORA_CHANNEL\",\"preview\":$preview,\"armed\":$armed,\"capture_state\":\"$captureState\",\"ptt\":$ptt,\"unit_id\":\"$unitId\"}\n"
+    // gps: el objeto ya formado (PosicionGnss.paraStatus) o null para no mandarlo.
+    // Solo por el canal cifrado v2: lo decide quien llama (aeria-contracts/presence.md).
+    fun status(recording: Boolean, battery: Int, storage: Long, wifi: Boolean, api: Boolean, ip: String, streaming: Boolean, preview: Boolean, armed: Boolean, captureState: String, ptt: Boolean, streamUid: Int, unitId: String, gps: String? = null) =
+        "STATUS:{\"recording\":$recording,\"battery\":$battery,\"storage_mb\":$storage,\"wifi\":$wifi,\"api\":$api,\"file_server_ip\":\"$ip\",\"file_server_port\":$FILE_SERVER_PORT,\"streaming\":$streaming,\"stream_uid\":$streamUid,\"stream_channel\":\"$AGORA_CHANNEL\",\"preview\":$preview,\"armed\":$armed,\"capture_state\":\"$captureState\",\"ptt\":$ptt,\"unit_id\":\"$unitId\"${gps?.let { ",\"gps\":$it" }.orEmpty()}}\n"
 }

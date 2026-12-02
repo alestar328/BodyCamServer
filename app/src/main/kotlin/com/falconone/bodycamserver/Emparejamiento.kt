@@ -143,7 +143,11 @@ class EmparejamientoDeLaBodycam(private val context: Context) {
         if (!esV1 && !esV2) {
             return "AUTH_FAIL:version de protocolo no soportada\n"
         }
+        // El Keystore pone un autofirmado de relleno al crear la clave: presentarlo
+        // haria que el telefono contestase "no lo emitio AeriaOne" en vez de decir
+        // que falta el alta (22-nov, W1 a medio enrolar).
         val certificado = BodycamIdentity.certificado()
+            ?.takeIf { it.issuerX500Principal != it.subjectX500Principal }
             ?: return "AUTH_FAIL:esta bodycam no esta dada de alta (workflow 13)\n"
 
         version = partes[1]
@@ -172,7 +176,7 @@ class EmparejamientoDeLaBodycam(private val context: Context) {
      * valida a ella: esto es autenticacion MUTUA, no un login del telefono contra
      * la camara. Si el telefono no se acredita, no firmamos nada para el.
      */
-    fun responderAPrueba(linea: String, anclaDeConfianza: X509Certificate?): String {
+    fun responderAPrueba(linea: String, anclaDeConfianza: List<X509Certificate>): String {
         val partes = linea.split(":")
         if (partes.size != 3) return "AUTH_FAIL:prueba ilegible\n"
 
@@ -182,7 +186,7 @@ class EmparejamientoDeLaBodycam(private val context: Context) {
         val certificadoDelTelefono = leerCertificado(partes[2])
             ?: return "AUTH_FAIL:certificado del telefono ilegible\n"
 
-        if (anclaDeConfianza == null) {
+        if (anclaDeConfianza.isEmpty()) {
             return "AUTH_FAIL:esta bodycam no tiene ancla de confianza instalada\n"
         }
         if (!emitidoPor(certificadoDelTelefono, anclaDeConfianza)) {
@@ -241,7 +245,10 @@ class EmparejamientoDeLaBodycam(private val context: Context) {
      * firma, no el nombre: comparar emisores por cadena de texto es lo que
      * convierte una validacion en un adorno.
      */
-    private fun emitidoPor(certificado: X509Certificate, ancla: X509Certificate): Boolean = try {
+    private fun emitidoPor(certificado: X509Certificate, anclas: List<X509Certificate>): Boolean =
+        anclas.any { emitidoPorUna(certificado, it) }
+
+    private fun emitidoPorUna(certificado: X509Certificate, ancla: X509Certificate): Boolean = try {
         certificado.verify(ancla.publicKey)
         certificado.checkValidity()
         true

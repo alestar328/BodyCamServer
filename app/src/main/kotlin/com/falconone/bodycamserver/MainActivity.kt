@@ -115,6 +115,7 @@ class MainActivity : ComponentActivity() {
             // El "conectando" no lo sabe ningún servicio: es local, desde que se
             // pulsa hasta que Agora confirma el join.
             sosConnecting = panel.sosConnecting && !LivestreamService.isStreaming,
+            subida = ProgresoSubida.textoPantalla(),
         )
     }
 
@@ -152,6 +153,7 @@ class MainActivity : ComponentActivity() {
             // entra en la cola de background y nunca llega al receptor). Abrir la
             // app sí ocurre siempre, así que es el disparador fiable.
             UploadService.resumePending(applicationContext)
+            CierreIncidente.reanudar(applicationContext)
             Transcriber.resumePending(applicationContext)
             LegacyEvidence.sealPending()
         }
@@ -274,13 +276,19 @@ class MainActivity : ComponentActivity() {
     private fun allPermissionsGranted() =
         requiredPerms.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
+    /**
+     * Se piden pero la unidad funciona sin ellos: sin ubicación, el STATUS va sin
+     * `gps` y nada más. No pueden bloquear el arranque del servicio.
+     */
+    private val optionalPerms = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+
     private fun requestPermissions() {
-        val missing = requiredPerms.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        val missing = (requiredPerms + optionalPerms).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
-        if (results.all { it == PackageManager.PERMISSION_GRANTED }) startService()
+        if (allPermissionsGranted()) startService()
     }
 }
 
@@ -296,6 +304,8 @@ data class PanelState(
     val recording: Boolean = false,
     val streaming: Boolean = false,
     val sosConnecting: Boolean = false,
+    /** Subida del último vídeo, ya en texto ([ProgresoSubida.textoPantalla]); null = nada. */
+    val subida: String? = null,
 )
 
 // ── Medidas y colores ─────────────────────────────────────────────────────────
@@ -350,6 +360,10 @@ fun ControlPanel(state: PanelState, onSos: () -> Unit) {
             LinkRow(state)
             Spacer(Modifier.height(10.dp))
             IndicatorRow(state)
+            state.subida?.let {
+                Spacer(Modifier.height(6.dp))
+                UploadRow(it)
+            }
         }
         SosBar(state, onSos)
     }
@@ -413,6 +427,28 @@ private fun IndicatorRow(state: PanelState) {
         Spacer(Modifier.width(14.dp))
         Indicator(R.drawable.ic_live, LIVE_ICON_SIZE, "LIVE", if (state.streaming) BLUE else DIM)
     }
+}
+
+/**
+ * Una línea con la subida del último vídeo: porcentaje, pausa, sin red o pendiente.
+ * La lista completa solo está en el teléfono; aquí no cabe más.
+ */
+@Composable
+private fun UploadRow(text: String) {
+    val color = when {
+        text.startsWith("UPLOAD ") && text.endsWith("%") -> BLUE
+        text == "UPLOADED" -> GREEN
+        text == "CANCELLED" -> GREY
+        else -> AMBER   // pausa, sin red, pendiente o rechazado: algo que mirar
+    }
+    Text(
+        text = text,
+        color = color,
+        fontSize = LABEL_TEXT_SIZE.asFixedSp(),
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable

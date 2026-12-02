@@ -10,6 +10,1197 @@ están en `SEGUIMIENTO.md` y el detalle técnico, en los mensajes de commit.
 
 ---
 
+## 2026-12-02 (7) — Estado de la W1 para producción, enviado a aeria-nexus-0b
+
+- Lo pidió el usuario en la ventana de aeria-nexus. Respondido con las memorias y lo visto hoy, sin adb.
+- Veredicto: lista para un piloto vigilado, no para producción.
+- Bloquean: el PIN de la W1 (sin aprobar; hoy `EXIGIR_CANAL_CIFRADO=false` y el 8080 sin token), la clave real de Nexus, `DELETE_PLAINTEXT`, el kiosco sin probar y el keystore sin copia de seguridad.
+- Además: el release firmado nunca se ha ejecutado, y hay mucho trabajo sin commitear.
+
+## 2026-12-02 (6) — Cierre sin proxy, estados closing/waiting_charge y batería. PROGRAMADO, SIN INSTALAR
+
+Aprobado por el usuario en esta sesión (A y B). El rótulo lo dibuja el panel de Nexus (opción a).
+
+- `IncidentProxy.EN_LA_UNIDAD = false`: el cierre ya no hace el proxy (ni al parar ni al reanudar). Queda unir + cifrar + manifest. Los proxys pendientes de builds anteriores se siguen subiendo.
+- `ProgresoSubida`: estados `closing` (0 %, «SAVING» en pantalla) y `waiting_charge` («LOW BATT x%»), y motivo `close_failed`. `cambiarSinPisar`: el cierre de un incidente no quita la pantalla a otra subida en curso.
+- Se avisa `closing` al parar y al reanudar un cierre. Se avisa `failed:close_failed` en todos los `cierreFallido` y cuando se agotan los intentos.
+- `Bateria.kt`: aplaza por debajo del 25 % sin cargar y sigue desde el 30 % o al enchufar. Lo alimenta el receptor de batería de `BtServerService`. Con batería escasa, la subida se para entre bloques (`waiting_charge:low_battery`) y Whisper espera antes de transcribir.
+- Contrato: §5.4 de upload-protocol, en aeria-contracts y en `docs/`. Entrada nueva en el CHANGELOG de aeria-contracts.
+- Tests: 140 en verde (8 nuevos en `CierreSinProxyTest`). Sin probar en la W1.
+
+## 2026-12-02 (5) — Encargo: rediseñar el cierre de los incidentes. PLAN, sin programar
+
+- Lo pide la sesión del móvil. El usuario aprobó allí el rumbo.
+- INC_000058 se cerró a las 22:33:09 (hora de la W1) y empezó a subir. Proxy entregado con recibo accepted; el original sube con UPLOAD_PROGRESS v2 y el móvil lo muestra.
+- Valoración: cifrar cuesta unos 5 s; el proxy, unos 15 min con un vídeo de 10 min. El claro se queda por EVD-007 (`DELETE_PLAINTEXT=false`), no porque el cierre sea lento.
+- Plan propuesto: A) sacar el proxy del cierre; B) batería; C1) DELETE_PLAINTEXT, que decide el manager; C2) cifrar al grabar, caro. Consulta enviada a aeria-nexus-0b.
+
+## 2026-12-02 (4) — «No sale el % ni el incidente en el móvil»: INC_000058 aún no está cerrado
+
+- La W1 tiene la build de Android Studio instalada a las 20:22 (hora de la W1).
+- INC_000058 es una grabación de 10 min (20:34-20:44): 447 MB. A las 20:52 seguía **sin `manifest.json.fev`**, porque `CierreIncidente.completar` estaba haciendo el proxy: 63 MB de unos 115 MB, a unos 8 MB/min.
+- El orden de cierre es cifrado → proxy → manifest → `UploadService.startIncident`. Hasta que se escribe el manifest no hay subida, ni %, ni incidente que listar.
+- `upload.conf` está activo (nexus.aeriaone.com) y `.uploads.json` está vacío: INC_000057 ya no está en la cola.
+- 22:28: la W1 se había apagado con el proxy a medias y volvió a arrancar a las 22:22:58. La marca se quedó en ENSAMBLADO («retenido, unido pero sin cerrar»). `CierreIncidente.reanudar` está rehaciendo el proxy.
+- Pendiente: mirar el % cuando aparezca el manifest de 058, con logcat `-s FalconServer` en directo.
+
+## 2026-12-02 (3) — Subidas REACTIVADAS a producción (orden del usuario)
+
+- Pedido literal del usuario: «reactiva las subidas a produccion, queremos desbloquear el control de los videos de la bodycam desde el telefono».
+- Antes de tocar nada se avisó a Nexus, que respondió con estos riesgos:
+  - si «Whisper primero» (`f130714`) no está desplegado, la transcripción de INC_000052 puede salir inventada;
+  - en producción todavía no están su arreglo del BIND ni el GPS.
+- `upload.conf` de la W1 vuelve al original: md5 `e5488887…`, apunta a `nexus.aeriaone.com`. Copia de la versión en pausa: `upload.conf.pausa-2026-12-02`.
+- Pueden subir INC_000052, 054 y 055. INC_000051 y 053 tienen la marca «No» y no suben. Nada sale hasta que el móvil preste el token.
+- La app instalada por el usuario hoy a las 16:11 (hora de la W1) ya lleva el progreso de subidas, GPS, 1080 con recorte y batería: sha256 `5602c2b8…`, compilada con Android Studio.
+
+## 2026-12-02 (2) — Subidas: % en pantalla y en el móvil, avisos de fallo y pausa por SOS/PTT/directo. SIN INSTALAR
+
+- **Pedido del usuario:**
+  - ver el porcentaje de subida: en la bodycam solo el vídeo del momento, y la lista en el móvil;
+  - que se informe de cualquier fallo;
+  - averiguar si durante una subida se puede hacer SOS, PTT o grabar. Si no se puede, cancelar la subida y avisar en el móvil.
+- **Averiguado:** en el código nada lo impide. Grabar es local. El SOS, el PTT y el directo van por Agora y comparten la red con la subida.
+  - **Decisión propuesta y por confirmar:** en esos casos la subida se **pausa** entre bloques y sigue sola después, sin cancelarse. Cancelar dejaría el vídeo parado hasta que alguien lo reencolara.
+- **Hecho:**
+  - `ProgresoSubida.kt` (en memoria) y `ChunkedUploader.upload(enPausa, onPausa, onFallo)`. La pausa no cuenta como fallo.
+  - `UploadService` marca uploading, retrying, paused, delivered, cancelled, rejected y failed.
+  - Línea `UPLOAD_PROGRESS:INC:pct:estado[:motivo]`, enviada en cada cambio y cada 5 %, y campos `upload_state`, `progress` y `upload_error` en `UPLOADS`.
+  - Contrato: upload-protocol.md §5.4, en aeria-contracts y en `docs/`.
+  - En el panel de la unidad, una línea: UPLOAD 45% / NO NETWORK / PAUSED / UPLOADED (60 s) / UPLOAD PENDING / UPLOAD REJECTED.
+- 132 tests en verde. APK `BodyCamBackups/W1_app_1.4_candidata_2026-12-02_TOR_subidas.apk`, sha256 `472cf0b1…b6cd`. Incluye lo de TOR.
+- **Móvil:** encargado a aerianexusprototype-16 (pantalla UPLOADS y aviso de vídeo pendiente).
+- **Sin probar en la W1.** Ojo: las subidas debían seguir en pausa, pero el usuario dice que se estaba subiendo un vídeo. No se ha mirado por qué.
+
+## 2026-12-02 — TOR líneas 1, 10 y 21: PROGRAMADO con tests, SIN INSTALAR
+
+Encargo del usuario a través de aeria-nexus (memoria `encargo-tor-2-dic`). Pasan 126 tests; `assembleDebug` termina bien.
+APK `BodyCamBackups/W1_app_1.4_candidata_2026-12-02_TOR.apk`, sha256 `1d1772fe…30a5f6`, 74.050.522 B. No se ha instalado ni grabado nada.
+
+- **Línea 1 (1080 exacto y 720):** `SpsRecorte.kt` reescribe solo la cabecera H.264 (el `csd-0` que va al `avcC`) con
+  `frame_cropping` 4 líneas arriba y 4 abajo: se ve a 1920x1080 sin recodificar. Se comprobó que la W1 no mete SPS dentro del
+  vídeo (INC_000051/52: solo NAL 5 y 1). Si el SPS no se entiende o el muxer no lo acepta, se graba como siempre (1088):
+  el recorte nunca cuesta la evidencia. `RecordingProfile` gana `visibleHeight`; `CalidadGrabacion` guarda 1080 (por defecto)
+  o 720 y se aplica al próximo armado. **Dónde se elige: sin decidir**; hoy solo un broadcast de debug por adb
+  (`CALIDAD_GRABACION --es calidad 720`). El proxy pasará a 1280x720 en vez de 1264x720.
+- **Línea 21 (batería):** «BAT nn%» en su propia línea bajo el contador REC (junto no cabe en el panel), rojo por debajo
+  del 20 %. Se relee cada 30 s. No toca avisos ni la pregunta de subida.
+- **Línea 10 (gps en STATUS):** `PosicionGnss.kt`, solo `GPS_PROVIDER`, `age_s` con el reloj monótono y redondeado hacia
+  abajo, se omite sin posición, con más de 600 s, 0,0 o fuera de rango; solo si `canal != null` (v2). El receptor va
+  encendido solo mientras hay teléfono enlazado. Permiso `ACCESS_FINE_LOCATION` nuevo: lo pide MainActivity como opcional
+  (sin él, el servicio arranca igual y no va `gps`) y lo concede DeviceOwner en kiosco. Las coordenadas no se escriben en el log.
+- **Sin comprobar:** que el decodificador de Nexus/navegador respete el recorte (lo normal), que el muxer de Android 9 acepte
+  el `csd-0` reescrito, si `beidou_enable` tiene que estar a 1 para que haya posición, el tiempo hasta la primera
+  posición bajo techo y el gasto de batería del GNSS.
+- **Próximo:** que el usuario instale; conceder el permiso de ubicación en la W1 (diálogo o adb); grabar un vídeo corto
+  en 1080 y otro en 720, sin nada sensible y con su permiso, y medir el SPS y el tamaño; mirar `gps` en el STATUS por v2.
+
+## 2026-12-01 (2) — PIN al conectar la bodycam: PETICIÓN Y PROPUESTA, sin decidir ni programar
+
+- **Pedido:** al conectar la bodycam por Bluetooth, pedir un PIN de 6 dígitos, por norma la placa. Pregunta si es mejor
+  guardar las placas en la bodycam o consultarlas en la base de datos.
+- **Leído en el código:** RFCOMM sin cifrado de enlace y `EXIGIR_CANAL_CIFRADO = false`: un teléfono **sin acreditar**
+  puede mandar comandos como REC_START o REC_STOP (BIND y TOKEN sí piden teléfono acreditado). Ya existen la
+  autenticación mutua con certificados, el canal cifrado v2 y el BIND firmado por el agente, comprobados **sin red**.
+  El BIND dura como mucho 12 h, pero se suelta al cortarse el enlace.
+- **La placa no sirve como secreto:** se ve en la pantalla, el proxy y la leyenda del directo. En Nexus es texto de hasta 50
+  caracteres, no 6 dígitos (ejemplos: `36975`, `P-4471`). En el BIND la firma el agente, pero no la certifica Nexus.
+- **Propuesta:** ni lista ni consulta. (1) Exigir teléfono acreditado, canal v2 y BIND válido antes de los comandos.
+  (2) Pedir en el MÓVIL el PIN personal que protege la clave del agente; la clave firma el BIND. El PIN no viaja
+  (iam-session.md §4.3) y la bodycam lo comprueba sin red. La placa solo identifica. Opcional: código aleatorio en la
+  pantalla de la bodycam, para demostrar que se tiene delante.
+- **Condiciones:** no volver a pedir el PIN por un corte breve si es el mismo teléfono y sigue el turno; los botones
+  físicos, grabar y el SOS no dependen del PIN; un corte no para la grabación. Sin red, una baja no llega al momento.
+- **Antes de exigirlo:** alinear las anclas de W1 y móvil y probar el emparejamiento v2; si no, se bloquearía el móvil. Sin
+  comprobar: si el de hoy está acreditado y cuándo pide el PIN el móvil. Afecta a W1, móvil y contrato, y quizá a Nexus.
+
+- **DECISIÓN DEL USUARIO (1-dic):** «usamos el pin personal, con codigo». La placa solo identifica. Falta enseñarle el
+  plan antes de programar o exigirlo.
+- **NORMA DEL USUARIO:** «las instalaciones las hago siempre yo». Dice que ha instalado HD2 con Android Studio; hay
+  que comparar la versión instalada antes de probar.
+
+### Plan del PIN y el código, y HD2 instalada (1-dic)
+
+- **HD2 INSTALADA POR EL USUARIO** con Android Studio: sha256 `b0f44ddcc373e8bdcfe9d1884aa69dfd3332810b79ffbaf3436dd5302a2fe1f6`,
+  73.025.487 B, 15:09:42 (hora W1). Frente a `d210bddf`, solo cambian `AndroidManifest.xml` (no se comparó campo a campo) y que falta
+  `lib/armeabi-v7a/libwhisper_jni.so`, que la W1 no usa. Los `classes*.dex` son iguales. `firstInstallTime` sigue en el 22-nov;
+  claves en el Keystore, subidas en pausa, cola `{}`, INC_000051 (con `no_subir`) y 52. Copia en
+  `BodyCamBackups/prueba_2026-12-01/instalada_as.apk`. **Sin probar todavía en la W1.**
+
+**Leído en el código (1-dic):** el móvil ya tiene un PIN de 6 dígitos, con 5 intentos y bloqueos cada vez más largos. `unlock()`
+autoriza la clave del agente en memoria (`usoAutorizado`), pero **el Keystore no exige el PIN** (no usa
+`setUserAuthenticationRequired`; D2 sigue abierta y no coincide con iam-session.md §4.3). Con la sesión abierta,
+`atarAlAgente()` firma el BIND **sin volver a pedir el PIN**. Además, `FileServerService` (puerto 8080, por Wi-Fi) tiene
+`EXIGIR_TOKEN_VISOR = false`, y la W1 atiende un solo cliente Bluetooth: uno sin acreditar puede ocupar la conexión.
+
+**Plan propuesto (sin acordar ni programar):**
+1. Conexión v2 (AUTH_* con certificados y canal cifrado). La W1 corta si no se completa en unos 15 s (valor por acordar).
+2. El móvil pide el PIN con el mismo contador de intentos que el desbloqueo. El PIN no sale del móvil.
+3. Solo a un teléfono acreditado, la W1 le muestra en su pantalla un código aleatorio de 6 dígitos: un solo uso, unos 60 s y
+   3 intentos (por acordar). Se escribe en el móvil y viaja por el canal cifrado. No se guarda en logs.
+4. Con el código correcto, el móvil firma el BIND y la W1 lo comprueba. Hasta entonces solo admite AUTH_* y los mensajes de
+   código y BIND. Faltan por definir los nombres de los mensajes y la excepción para el alta de una unidad sin identidad.
+5. Reconexión del mismo teléfono y agente en el turno (máx. 12 h): BIND nuevo con el nonce nuevo, sin repetir PIN ni código si
+   la sesión del móvil sigue abierta. Se piden otra vez si cambia el teléfono o el agente, tras UNBIND, al caducar o al
+   reiniciar la W1.
+6. Los botones físicos, grabar y el SOS no dependen de esto. Un corte no para la grabación, y el código no tapa avisos ni
+   la pregunta de subida.
+7. También hay que proteger el puerto 8080 (vista previa, listas y descargas), sin romper la descarga del móvil.
+8. Orden: comprobar el v2 real y las anclas; acordar el contrato; programar con la exigencia apagada y tests; instalar las
+   dos apps (lo hace el usuario); probar; y hacerlo obligatorio con su OK. Nexus: bajas sin red, auditoría y D2.
+
+**Revisión del móvil y comprobación en la W1 (1-dic, solo lectura; nada programado):**
+- **v2 ya funcionó con la W1 real (deducido del código):** `LIVE_START` solo se admite con teléfono acreditado y canal cifrado, y
+  es la única vía hacia `DirectoSupervision.iniciar()`. Los directos del 1-dic (uno con `LIVE_OK` a las 14:51) indican que el
+  teléfono usado completó AUTH v2. **No demuestran el BIND** ni que otros teléfonos valgan. La causa de
+  `cifrado: no, token: false` sigue sin aclarar: AGTOKEN y AGKEY salen tras BIND_OK y el registro en Nexus, y puede que Nexus
+  no los mande.
+- **SOS tras reiniciar la W1:** `AgoraCredenciales` está solo en memoria y la W1 entra a Agora con el token y la clave que
+  tenga. Si Agora exige token o el canal va cifrado y faltan hasta el BIND, el SOS podría no emitirse o no verse. Hay que
+  resolverlo ANTES de exigir el BIND. Hoy AGTOKEN y AGKEY ya piden teléfono acreditado y canal v2, pero no BIND en la W1.
+- **Wi-Fi, puerto 8080:** en DEBUG (lo instalado) se sirven **sin token** las listas, los archivos de grabaciones e incidentes,
+  `/status` y `/preview`. En release solo `/preview/stream`, que con `EXIGIR_TOKEN_VISOR = false` también abre sin token.
+  Es HTTP sin cifrar. Leído en el código, sin probarlo en la red. El móvil solo usa `/preview/stream`.
+- **Móvil, según su sesión:** pedir el PIN antes de conectar. `lock()` suelta la cámara y, con el plan actual, obligaría a
+  repetir PIN y código. Antes de exigirlo: corregir la carrera que manda SOS_TONE y UPLOAD_LIST en claro, cerrar en vez de
+  seguir en claro, espaciar reintentos (ahora 1 s), reenviar TOKEN, SOS_TONE y UPLOAD_LIST tras BIND_OK, dar un STATUS
+  mínimo cifrado para el SOS y evitar el corte a los 12-15 s, que LIVE_START espere al BIND y ajustar los plazos (el
+  móvil deja el AUTH a los 6-9 s).
+- **Código:** 90 s para empezar, 3 intentos que no se reinician al reconectar, solo para esa conexión y ese teléfono. Las 12 h
+  cuentan desde el código con reloj monótono. El primer BIND fija el agente. Falta resolver `sos_only`, varias cámaras
+  y el alta de una unidad (no dejar comandos normales abiertos).
+- **Decisiones del usuario, cuando responda Nexus:** si se repite un PIN recién usado, si se repiten PIN y código tras
+  cualquier bloqueo, qué se permite con `sos_only` y qué STATUS se da antes del BIND.
+
+- **Corrección del móvil (leída por su sesión en el código local y el contrato; aquí no se ha comprobado):** la espera de AGTOKEN
+  y AGKEY no la impone solo el móvil. Con `bwc_id`, `POST /api/agora/token` exige una atadura activa y vigente en Nexus; si no,
+  403 `binding_invalid` (sos-and-proxy.md §2.7). Mandarlos antes del BIND en la primera conexión exigiría cambiar también el
+  servidor y el contrato. Una atadura anterior quizá sirva al reconectar, pero no está acordado ni cubre todos los casos. El
+  registro y la petición necesitan red: **el BIND sin red no garantiza el acceso a Agora ni, por tanto, el SOS**. Probar el
+  SOS tras reiniciar la W1, con y sin red. Decisión del usuario, con la revisión de Nexus. Nada programado.
+
+**PLAN FINAL DEL PIN Y EL CÓDIGO, presentado al usuario el 1-dic (SIN APROBAR; nada programado):** recoge las revisiones del móvil
+y de Nexus y sustituye al primer plan donde no coincidan.
+- **Comprobado en la W1 (lectura de código, sin tests):** (a) UNBIND: el móvil firma con la clave del AGENTE y `procesarAtadura`
+  comprueba con `certificadoDelTelefono`, así que debería dar UNBIND_FAIL. (b) La W1 no compara el CN del certificado con el deviceId de
+  AUTH_HELLO ni con el device_id del BIND. El móvil actual ya manda su CN como deviceId, así que exigirlo debería ser compatible
+  (sin CN manda `DESCONOCIDO` y se rechazaría). `retirarSiNoEsDe` usa el deviceId declarado. (c) v1 permite BIND sin cifrar.
+- **Nexus:** dos BIND seguidos del mismo agente, teléfono y cámara usan la misma fila y se pierde el declaration_id anterior
+  (reproducido por Nexus en memoria). Puede afectar a la atribución de lo grabado antes. El OK se pide en la sesión de Nexus.
+- **Fase 1, sin exigir nada:** W1: corregir (a) y (b), y cerrar en debug las listas, los archivos, `/status` y `/preview` del 8080, tras
+  revisar qué herramientas los usan. Nexus: una fila por declaration_id. Móvil: cierres sin volver al modo en claro, carrera de
+  SOS_TONE y UPLOAD_LIST, y reintentos. Tests en los tres. El token de `/preview/stream` se acuerda con el móvil en la fase 2 (los visores sin token fallarían).
+- **Fase 2, acordar contrato:** mensajes del código, versiones, STATUS mínimo cifrado, LIVE_START a la espera de BIND, alta,
+  auditoría, bajas y permiso de SOS.
+- **Fase 3, programar con la exigencia APAGADA.** El usuario instala las dos apps. Probar BIND, UNBIND, cortes, reinicio,
+  caducidad, cambio de agente y SOS con y sin red. **Fase 4:** hacerlo obligatorio, con su OK y una forma segura de volver atrás.
+- **Recomendaciones para que decida el usuario:** (1) pedir el PIN en la primera conexión aunque se acabe de desbloquear. (2) En un
+  bloqueo normal, solo el PIN de la app, sin repetir el código ni el PIN de conexión (cambia `lock()`). Todo otra vez tras 5
+  fallos, cierre de sesión, fin de turno, cambio de móvil o agente, 12 h o reinicio de la W1. (3) sos_only: sin BIND nuevo, solo
+  SOS con un permiso limitado. (4) Antes de autorizar, STATUS v2 solo con unit_id, stream_uid y estado del SOS; sin recording,
+  así que el relé de las gafas espera. (5) D2: de momento, el PIN de la app, aclarándolo en §4.3, y estudiar el Keystore. (6) 12 h como
+  máximo y, después, lista de bajas firmada. (7) SOS: usar la atadura anterior si sigue vigente; si no, permiso limitado y, mejor,
+  canal propio. No exigir el PIN ni activar token o cifrado de Agora hasta probarlo.
+- **«token: false» y «cifrado: no»** (Nexus, deducido): el token del directo viene de Nexus en el latido y no depende del BIND;
+  apunta a que falta AGORA_APP_CERTIFICATE. «cifrado: no» solo dice que la W1 no tenía clave vigente; no se sabe por qué.
+
+**CORRECCIÓN DEL PLAN FINAL (1-dic, tras el móvil; SIN APROBAR). La decisión 2 cambia:**
+- `lock()` es el CIERRE DE SESIÓN, no el bloqueo de pantalla: apagar la pantalla o salir de la app no lo llama. Si muere el proceso
+  no pasa por `lock()` ni manda UNBIND, pero hay que desbloquear. **Nueva pregunta 2:** si la app se reinicia durante el turno,
+  ¿basta con desbloquearla o se repite el código? Recomendación: desbloquear con el PIN, sin código, si la W1 reconoce al mismo
+  teléfono y agente con un BIND nuevo dentro de las 12 h. Tras `lock()` (incluidos los 5 fallos con sesión), PIN y código.
+  Con esta propuesta no hay que cambiar cómo `lock()` suelta la cámara.
+- **UNBIND:** al caer el enlace, la W1 pone `binding = null` y llama a `AgenteDeServicio.soltar()` (leído en `handleClient`), lo que
+  puede ocultar el UNBIND_FAIL. Si la autorización del código sobrevive a los cortes, un UNBIND fallido o perdido no debe dejarla
+  vigente: el móvil corta a los ~300 ms y puede que no llegue. Hay que resolverlo en la fase 2. Tests de la fase 1: uno válido y otro
+  con la clave del terminal, que debe rechazarse.
+- **Hilos en el móvil:** comprobar el PIN fuera del hilo principal y hacer el cierre (`lock()`) en el principal.
+- **Pendiente del móvil:** si `identidad.deviceId` (BIND) puede ser distinto del CN. Hasta saberlo, no exigir la coincidencia.
+
+**SEGUNDA CORRECCIÓN DEL PLAN FINAL (1-dic, tras el móvil; SIN APROBAR). Cambian la decisión 4 y la fase 1:**
+- **Identidad:** el device_id del BIND puede no ser el CN (tras el alta hasta reiniciar, CN sin `DEV-`, simulador). Fase 1 en la W1: solo
+  CN = deviceId de AUTH_HELLO, comparando el valor leído del certificado. **CN = device_id del BIND: no exigirlo** hasta que los
+  móviles tengan instalado su cambio.
+- **Fase 1 del móvil:** solo la carrera y los reintentos. **No cerrar cuando falle AUTH:** dejaría sin cámara al piloto y a los móviles sin
+  certificado o con las anclas desalineadas. Cierre con interruptor apagado hasta la fase 4. Seguir en claro con RECHAZADO es un
+  riesgo: adelantarlo lo decide el usuario en la sesión del móvil.
+- **Decisión 4, nueva recomendación:** STATUS mínimo cifrado, solo tras AUTH v2, con unit_id, stream_uid, estado del SOS **y
+  recording**. Sin recording, el móvil cree que la W1 no graba: podría cerrar la sesión si caduca la credencial, dar una presencia
+  errónea y no reactivar las gafas. Se revela a un móvil acreditado si la W1 graba. El corto intervalo hasta el primer STATUS
+  sigue igual. Falta concretar el campo del SOS: hoy el móvil lee `streaming`, que pondría a grabar las gafas antes del BIND.
+- **Reinicio de la app:** desbloquear, AUTH v2 y que la W1 diga, cifrado, si falta el código. Si no, BIND nuevo sin ampliar las 12 h.
+  Si falta: cortar sin reintentar, pedir el PIN y volver a conectar. Hoy, tras reiniciar la app, conecta el agente.
+- **UNBIND perdido:** la W1 no sabe que se cerró la sesión y el mismo agente podría volver sin código. Cerrarlo en la fase 2.
+- **sos_only:** el móvil tiene que bloquear expresamente el BIND nuevo; sin red quizá no sepa que la sesión está restringida.
+
+- **Nexus corrigió `declaration_id` EN LOCAL, con el OK del usuario en su sesión** (sin commit ni despliegue; no cubre el PIN ni la
+  W1): una fila por id, conserva las anteriores y las sesiones ya no dependen de la atadura con la cámara. Según Nexus, 640
+  tests con SQLite; sin probar con PostgreSQL, registros simultáneos ni aparatos. No recupera lo ya perdido. La W1 no cambia.
+- **Nexus, sobre el plan:** en sus altas, CN y device_id coinciden (no cubre otras CA ni datos antiguos del móvil). Acepta `recording` como
+  sí/no tras AUTH v2; si falta, el móvil debe tratarlo como desconocido. El SOS, en un campo aparte de `streaming`, cuando el móvil
+  sepa leerlo. Tras un UNBIND sin UNBIND_OK, el móvil guardaría el cierre y lo enviaría antes de otro BIND (no protege de una app
+  manipulada: queda el límite de 12 h). sos_only: la W1 podría pedir una autorización corta firmada por Nexus. Fase 2, SIN APROBAR.
+- **«Empezar de cero»:** Nexus recomendará al usuario terminar el turno y volver a conectar tras el despliegue. NO retirar, reinstalar
+  ni borrar datos de la W1. Antes, revisar las subidas pendientes del móvil y Whisper.
+
+## 2026-12-01 — Directo en HD: programado, SIN INSTALAR ni probar con Agora
+
+- **Orden recibida por Nexus** (el usuario la dio allí): ver el directo en HD. Norma: informar del coste, sin frenar por él.
+- **Cambio:** flujo grande por defecto de 1280x720, 12 fps y 1500 kbps, también en release según el código. El
+  pequeño (320x180) y el SOS no cambian. `360` se mantiene en debug para comparar. VistaPreviaGl reserva unos
+  5,5 MB más en dos búferes, más la textura, aunque no haya directo. Sin medir en la W1.
+- **Tests:** `PerfilDirectoTest` (4, con Robolectric). 3 mutaciones (alto, bitrate y perfil 360) hacen fallar
+  alguno; código restaurado. 105 de 105. No se ha compilado ni probado release.
+- **APK debug:** `W1_app_1.4_candidata_2026-12-01_HD.apk`, 74.424.288 B, sha256
+  `03b7eee38c09f00b4113eec2ad2776615f22d4f65240399f96e658dfc2749f4d`, certificado `d3cd018c…`. De 166 entradas,
+  solo cambia `classes4.dex` frente a `a62c6ef1`. **Incluye también el arreglo parcial de Whisper.**
+- **Riesgo por medir:** la lectura local dio 11,99 fps (29-nov, sin Agora), pero el cálculo da 249k bloques/s con la
+  grabación y los dos flujos, y el codificador anuncia 245k. Falta un directo real: lo que envía, calor y evidencia.
+- **La W1 no estaba conectada:** ni la versión instalada ni la pausa se han comprobado hoy. Había un A56; no se tocó.
+- **Permisos:** el límite de Agora es del usuario en esta ventana («ni uses Agora todavía»); se le ha pedido aquí
+  que lo confirme. Instalar y grabar, aparte. Siguen igual: sin reanudar subidas, borrar ni hacer commits.
+
+- **Nexus revisó la APK HD `03b7eee3` sin pedir cambios.** No repitió las mutaciones. No autoriza a instalar ni a usar Agora.
+- **Imagen sin cifrar (solo debug):** `volcarFotograma()` guarda el primer fotograma de cada directo en
+  `getExternalFilesDir(null)/directo/primer_fotograma.png`. El siguiente directo **sobrescribe** el anterior. Antes de
+  probar: avisar al usuario, apuntar a algo sin datos sensibles y mirar si ya hay uno. No borrarlo sin su OK.
+- En la prueba, anotar también los fotogramas empujados y rechazados.
+
+- **PERMISO DEL USUARIO, en esta ventana (1-dic):** «autorizo las pruebas del directo con Agora». No incluye instalar
+  `03b7eee3`, grabar, borrar ni reanudar las subidas. También confirmó que «batch» es **badge number**.
+
+### Prueba del directo, en curso (1-dic, hora de la W1)
+
+- **W1 comprobada:** `af4e568c`, `enabled=false` (116 B; los 102 B originales, con su md5), cola `{}`, solo INC_000051
+  y 52, e INC_000051 con `no_subir`. No había ningún incidente nuevo.
+- **Al conectarla ya había un directo a 360p** y el Bluetooth de la W1 estaba encendido. No lo abrimos ni lo cortamos
+  nosotros. Terminó solo (`timeout`) a las 14:47:24: 900 s, 10.787 fotogramas y 0 rechazados; audio, 44.990 bloques
+  y 0 rechazados. **No se sabe si el móvil subió algo en ese rato.**
+- **Referencia de 360p, solo del último minuto** (no se conservaba más log): 640x360 en todas las muestras, 11-12 fps, 560 kbps de
+  mediana enviados (202-1444), objetivo 499, 0 % de pérdida, codificador por hardware, `adaptacion` 0 o 2 (sin
+  interpretar) y 40,6-41,3 °C. Logs en `BodyCamBackups/prueba_2026-12-01/`.
+- **14:47:40: perfil 720 elegido** para el próximo directo; caduca a los 15 min. No abre nada ni usa Agora. El control
+  de tiempo del script no funcionó (no pudo leer la fecha); el log ya mostraba el cierre y la app rechaza el cambio
+  durante un directo.
+- **Imagen sin cifrar:** ya había un `primer_fotograma.png` (14:32, 376.785 B). El próximo directo lo reemplaza: avisar
+  antes al usuario.
+- **Sin saber:** si terminaron los despliegues de `f130714` y `dfb0e33` (leyenda, también en origin/main según Nexus),
+  y si el móvil tiene subidas pendientes. El usuario decide si abre el directo HD antes de saberlo.
+
+### Directo en HD medido, primeros 2 min 15 s (1-dic)
+
+- El usuario eligió abrirlo ya (opción A). Literal: «abierto, se ve mejor, pero si podemos mejorarla seria lo optimo, dile a Nexus
+  que la imagen hay que rotarla 90 grados a la derecha». No dio los datos de abajo a la izquierda del panel.
+- **Lo que envía la W1** (`lvgocxQlQby2AIWlWeNq`, `af4e568c` con el perfil 720): 68 muestras, todas 1280x720; 12 fps y
+  1318 kbps de mediana (0-1674; hay muestras a 0), objetivo 1497; pérdida 0 %, hw=1 en 67 de 68, 1612 empujados y 0 rechazados.
+  Batería a 42,3 °C. Segmentos cada 15 s, pero **sin analizar los fps ni los huecos de la evidencia**. Falta la prueba larga.
+- **GIRO, encargado a Nexus:** 90° a la derecha respecto a lo que se ve ahora, solo en `target=bodycam`, sin girar la leyenda ni
+  los controles. La W1 ya envía `rotation` 180 (sensor 90 + 90). **Corregirlo en UN solo sitio** (panel o W1) para no
+  girarlo dos veces. La evidencia no cambia.
+- **Seguridad, por aclarar:** el log del directo dice `cifrado: no, token: false`. Preguntado a Nexus si es lo previsto.
+- **Calidad:** la vista previa sale a 1280x720; pedir 1080p al codificador no añade detalle. Se preparan en debug más kbps y más fps.
+
+- **APK HD2 (debug, SIN INSTALAR):** `W1_app_1.4_candidata_2026-12-01_HD2.apk`, 74.424.269 B, sha256
+  `d210bddfd862205e55c4c7d290e4423451c92e49586706ada14e76cb5dfa672f`, certificado `d3cd018c…`. Sustituye a `03b7eee3`: solo
+  cambia `classes4.dex`. Añade en debug `720_2500` (12 fps, 2500 kbps) y `720_15` (15 fps, 2500). **El valor por defecto
+  sigue en 720p, 12 fps y 1500 kbps.** 106 tests bien, sin mutaciones nuevas. Falta la revisión de Nexus. También lleva Whisper2.
+- **Directo HD, hasta las 14:55:12 (3 min 40 s, aún abierto en esa lectura):** 109 muestras a 1280x720, 12 fps y 1322 kbps de
+  mediana, 0 % de pérdida, 2599 empujados y 0 rechazados. **La batería pasó de 42,3 a 43,3 °C.**
+
+### Giro: posible deformación (hipótesis de Nexus, SIN CONFIRMAR) — NADIE PROGRAMA EL GIRO TODAVÍA
+
+- **Hipótesis:** si la matriz de SurfaceTexture incluye los 90° del sensor, `dibujar()` estira una escena vertical hasta
+  llenar 1280x720. En ese caso, vista como sale ahora, un círculo sale unas 3,16 veces más ancho que alto. Girar en
+  el panel no basta y más kbps no recuperan el detalle. Leído aquí: el shader aplica la matriz y
+  `applyPreviewTransform` solo gira, sin ajustar la escala. Es compatible, pero no lo demuestra. El 22-nov se apuntó a una pared.
+- **Para confirmarlo:** algo redondo, de frente y sin datos sensibles (lo que vea el usuario o una captura de Nexus).
+  Copiar o ver `primer_fotograma.png` necesita su permiso. Si el círculo conserva la forma, Nexus gira en el panel.
+- **Si se confirma:** Nexus propone corregirlo solo en la W1, en el dibujo al FBO, con `rotation=0`. Comprobar
+  el sentido y el efecto espejo con un patrón asimétrico y un círculo. Sin tocar la pantalla, la evidencia ni el SOS. El
+  usuario pidió el giro en Nexus: decide él. Necesitaría otra APK (con los perfiles de HD2) y permiso para instalarla.
+- **HD2 `d210bddf`: revisada por Nexus, sin correcciones.** Esperar a aclarar la geometría antes de instalar.
+- **Sin cifrado ni token:** según Nexus, puede ser lo previsto (las dos opciones vienen apagadas en settings.py), pero
+  no está comprobado y no se descarta un fallo. Nada sensible en el directo. No cambiar nada; Nexus propondrá un plan.
+- **Directo HD hasta las 14:57:03 (aún abierto en esa lectura):** 151 muestras a 1280x720, mediana de 12 fps y 1334 kbps,
+  0 % de pérdida, 3924 empujados y 0 rechazados. Batería (primera muestra de cada minuto, 14:51-14:57): 42,3 / 41,9 / 41,9 /
+  42,3 / 42,9 / 43,4 / 43,9 °C; después, 43,8. Subidas en pausa. Evidencia sin analizar.
+
+### Directo HD de 15 min COMPLETO; giro y forma, EN EL PANEL (1-dic)
+
+- **Resultado** (`lvgocxQlQby2AIWlWeNq`, `af4e568c` con el perfil 720): terminó solo a las 15:06:32 (`timeout`), tras 900 s.
+  **10.733 fotogramas (11,93/s) y 0 rechazados**; audio, 44.994 bloques y 0 rechazados. 262 muestras conservadas, todas a
+  1280x720, con medianas de 12 fps y 1330 kbps (objetivo 1497; máximo 2135) y 0 % de pérdida. Solo la primera baja de 10 fps
+  (0, al arrancar). hw=1 en 261 de 262. `adaptacion` 0 en 222 y 2 en 40, sin interpretar.
+- **Batería:** 42,3 °C en la primera muestra, **máximo leído de 46,3 °C** y 44,9 °C en la última. Conectada por USB. El log solo
+  conserva unos 90 s: **faltan unos 6 min (14:57-15:02) y 28 s hacia las 14:55**. No prueba qué pasa con más calor o sin USB.
+- **Evidencia SIN MEDIR:** en el log conservado, el anillo cambia de segmento cada 14,97-15,04 s. Eso no demuestra los fps ni
+  que no haya huecos: hace falta grabar, con permiso. Tampoco hay datos del panel. Subidas en pausa y ningún incidente nuevo.
+- **GIRO Y FORMA: los corrige el PANEL; en la W1 NO cambiar el giro, la matriz ni `rotation`.** Según Nexus, el usuario dijo allí
+  «el objeto se ve deformado pero porque la pantalla es horizontal y girada, ya esta girada 90 grados? voy a hacer deploy para ver
+  los cambios». Nexus ha programado `fixBodycamFrame` (solo `target=bodycam`: 90° a la derecha y estirar a 16:9) en local; el
+  usuario hace el commit y el despliegue. Sin probar con vídeo real. La causa no está demostrada y el panel no recupera detalle.
+- Si algún día se corrige en la W1, quitar `fixBodycamFrame` A LA VEZ. Antes de `720_2500`, ver la imagen ya corregida.
+- **Para el próximo directo:** volver a elegir el perfil 720 cuando el usuario avise y enfocar algo redondo.
+
+## 2026-11-30 (8) — Leyenda en el directo de Nexus: ENCARGADA A NEXUS, sin cambios en la bodycam
+
+- **Pedido del usuario:** ver en el directo la leyenda de la bodycam, con fecha, GPS, «batch number» (se entiende
+  **badge**, por confirmar) y apellidos.
+- **Leído:** la leyenda de la pantalla y del proxy lleva nombre, rango y placa, sin fecha ni GPS. La app de la W1
+  no lee su posición; la de Nexus viene del móvil. `GET /api/presence/` ya da rango, placa y posición, pero
+  `LiveViewGrid` solo muestra el nombre y el destino.
+- **Propuesta:** dibujarla en el panel, encima del vídeo, sin otra APK ni más calor en la W1. No queda dentro del
+  vídeo. La fecha es la del panel; el GPS, el del móvil, con su antigüedad. Guardado también en la memoria de Nexus.
+- La prueba de la transcripción no cambia: `a62c6ef1` sigue sin instalar y las subidas, en pausa.
+
+- **Leyenda:** Nexus la tiene hecha en local, sin commit ni despliegue, y probada con datos simulados y una
+  maqueta; falta la página real y el vídeo. Sale en todas las casillas de la vista en vivo, también las del
+  teléfono, pero no en `SosLiveViewer`. El usuario aún no ha confirmado que «batch» sea la placa: avisar a Nexus.
+
+## 2026-11-30 (9) — NO REANUDAR LAS SUBIDAS: «Whisper primero» está en origin/main
+
+- **Aviso de Nexus:** el commit `f130714` se subió el 30-nov a las 00:30 y lanza el despliegue. **No se sabe si
+  terminó ni qué versión está en uso.** Corrige lo que nos dijo antes de HEAD.
+- Si está en uso, un `complete` con texto inventado puede entrar en un informe y evitar Video Indexer, y
+  `no_speech` también lo evita (salvo que la grabación ya esté indexada).
+- **Las subidas no se reanudan, ni siquiera al cerrar la prueba,** hasta saber qué versión está en uso y qué decide
+  el usuario. Afecta sobre todo a INC_000052 («Yes»): sin la marca, podría subirse al quitar la pausa.
+
+## 2026-11-30 (7) — Transcripción: ARREGLO PARCIAL EN EL CÓDIGO, SIN INSTALAR; filtro de silencios descartado
+
+- El usuario confirmó que la voz se oye bien en los dos vídeos y **aprobó el arreglo**. No pidió borrar las
+  pruebas: se conservan. **Subidas en pausa.**
+- **Hecho:** `n_max_text_ctx = 0` en `whisper_jni.cpp` y `Repeticiones.kt`, que avisa en el log (sin el texto) si
+  hay 4 o más segmentos iguales seguidos. **No quita nada.** No cambian el JSON, `status` ni el modelo.
+- **Filtro de silencios: DESCARTADO, sin programar.** Con voces de Windows sobre ruido a -60 dB, Whisper entiende
+  bastante una voz solo 3 dB por encima del ruido. Con +10 y +8 dB, el filtro llega a quitar 19,5 de 20,9 s de esa
+  voz; con +6 dB, 2,6 s. Con +4 dB no perdió voz en estos casos, pero INC_000052 se transcribe entero. No cumple
+  «ante la duda, transcribir». `no_speech_prob` sale siempre 0,00 (también en silencio) y no sirve.
+- **Antes y ahora en el PC, sin filtro** (10 audios; palabras mal o perdidas / añadidas). Ninguno empeora:
+  INC_000052, de 62/146 a 46/96; voz -35 dB, de 42/154 a 8/103; -48, de 46/158 a 10/104; -52, de 45/156 a 7/100;
+  -55, de 51/158 a 14/100; -57, de 55/167 a 23/100; viento flojo, de 71/167 a 3/99; viento, 4/7 igual; inglés
+  (idioma fijado), 0/1 igual; todo silencio, 0/199 igual. INC_000051 se miró aparte: sin contexto inventa más.
+- **SIGUE FALLANDO:** inventa frases en los silencios (unas 100 palabras en varios audios) y el log solo avisa de
+  las que se repiten 4 veces o más. `complete` sigue sin significar que el texto sea fiable.
+- **Límites:** voces sintéticas y ruido creado, sin calle real, susurros ni voces solapadas; solo español e
+  inglés, con el idioma fijado. x86, no la W1. El tiempo y el calor están sin medir con este cambio.
+- **Tests:** 101 de 101 (6 nuevos). Las 5 mutaciones de `Repeticiones` hacen fallar algún test. El cambio de C++ no
+  tiene test automático: se comprobó con la prueba del PC. **APK candidato, SIN INSTALAR:**
+  `BodyCamBackups/W1_app_1.4_candidata_2026-11-30_Whisper.apk`, 74.035.414 B, certificado `d3cd018c…`, sha256
+  `921c24c3e1668be86a12dbdc632417d6490c2c0e2bf5ba9efcdaa077e7b0c7ff`. Cambian las dos librerías de Whisper.
+- **Siguiente opción, SIN APROBAR:** un detector de voz entrenado (whisper.cpp admite Silero VAD). Hay que descargar
+  un modelo, medir cuánta voz pierde y acordarlo con Nexus. **Falta:** permiso para instalar y probar en la W1.
+
+- **Corregido tras la revisión de Nexus:** un fallo al buscar repeticiones podía poner `failed` en una
+  transcripción terminada (no reproducido). Ahora va en su propio `runCatching`. 101 de 101 tests; ese fallo no
+  tiene test propio. **APK candidato nuevo, SIN INSTALAR (sustituye a `921c24c3`):**
+  `BodyCamBackups/W1_app_1.4_candidata_2026-11-30_Whisper2.apk`, 74.035.410 B, certificado `d3cd018c…`, sha256
+  `a62c6ef106224c14db2b9859f639b0c9354d426b2a4d9ddd40e415c40c671ee1`. Frente a `921c24c3` solo cambia
+  `classes4.dex`. Nexus revisó `921c24c3`; falta que revise este.
+- **«Ninguno empeora» vale solo para esos 10 audios:** INC_000051 no está y, sin contexto, inventa más.
+- **Prueba en la W1, SIN APROBAR:** comprobar antes la pausa, que no haya nada en curso y la app instalada. Nexus
+  pide instalar con -r desde BodyCamBackups, no con Android Studio: lo decide el usuario. Una grabación con texto
+  conocido, silencio y voz normal y baja; «No» al acabar. No tocar INC_000051 ni INC_000052.
+- **Silero VAD:** no descargar nada. Primero, una propuesta: origen, licencia, tamaño, cómo medir la voz perdida y
+  qué hacer ante la duda.
+
+## 2026-11-30 (6) — Transcripción: FALLO REPRODUCIDO EN EL PC, arreglo propuesto y SIN PROGRAMAR
+
+- **Pérdida confirmada:** el usuario dio el texto que leyó (preámbulo de la Declaración Universal). En la W1, los
+  28 «¿Qué es el que me gusta?» de INC_000052 ocupan el sitio de casi todo el primer párrafo.
+- **Prueba:** el mismo whisper.cpp y modelo de la app, compilados en WSL con AVX2 y sin instalar nada; `es` fijado
+  solo en la prueba. Audio extraído con Windows (no con `AudioPcm`). Los cortes coinciden con los de la W1 (59,15 y
+  55,55 s). Salen las mismas 28 repeticiones y el mismo hueco.
+- **Causa (por el código y la prueba):** `no_context=true` solo borra el contexto al empezar cada `whisper_full()`;
+  dentro de un bloque de unos 60 s, cada parte recibe el texto de la anterior. Con `n_max_text_ctx=0` reaparece
+  casi todo el párrafo, pero Whisper **sigue inventando frases en los silencios**; en INC_000051 inventa más.
+- **Silencios:** con un filtro de prueba por energía (ruido = percentil 20, +10 dB, margen de 1 s), desaparecen las
+  frases inventadas en los dos vídeos. Errores por palabra en INC_000052: W1 126 %; PC igual que la W1, 124 %; sin
+  contexto, 85 %; sin silencios, 35 %; las dos cosas, 34 % (las inserciones pueden pasar del 100 %). Con el
+  filtro, quitar el contexto casi no cambia el total, pero evita que una frase inventada pase a la parte siguiente.
+- **CORRECCIÓN sobre INC_000051:** «¡Vamos a ver!» (segundo 30) parece **inventado**: en el PC cambia con los
+  ajustes y desaparece al quitar silencios. **No vale como prueba de que la detección del idioma mejore.** Su voz
+  clara va de unos 79 a 104 s. La pista de que `IdiomaPorVoz` acertó es solo el `es`.
+- **Límites:** dos vídeos, una voz y un umbral elegido con ellos. El umbral puede quitar voz baja (**pérdida de
+  evidencia**) y aún no se sabe cómo funciona con ruido, viento o varias voces. Un 34 % de errores sigue siendo
+  alto: el modelo tiny no da un texto fiable. `status=complete` no avisa de nada de esto.
+- **Propuesta, SIN APROBAR:** (1) `n_max_text_ctx=0`; (2) no transcribir los tramos claramente sin voz, con umbral
+  prudente y sin cambiar los tiempos del vídeo; (3) detectar frases repetidas. Cómo avisarlo en el JSON, y el
+  modelo, se acuerdan con Nexus. Hay que revisar el móvil, que usa la misma versión de Whisper.
+- **Audio sin cifrar:** también hay WAV y textos en el scratchpad de la sesión (`*.wav` y `wt/*.txt`). **Borrarlos
+  con las demás copias.** Herramientas, sin audio, en `BodyCamBackups/herramientas_whisper_pc/` (las rutas de los
+  scripts apuntan al scratchpad). **Subidas en pausa.**
+
+- **Respuesta de Nexus** (solo lectura, sin repetir las pruebas): en local, sin desplegar, una transcripción
+  `complete` entra en el informe y puede evitar Video Indexer, y la pestaña Transcript no avisa de su fiabilidad.
+  Recomienda no desplegar ese cambio hasta decidir. En HEAD no encontró código que las use; no miró producción.
+  El móvil tiene los mismos ajustes de contexto: mismo riesgo, sin reproducir. Le pide a su sesión que lo revise.
+- **Para el arreglo:** si el filtro quita toda la voz, saldría `no_speech` y Nexus (en local) tampoco usaría
+  Video Indexer: ante la duda, transcribir. Probar con voz baja, ruido, viento, varias voces e idiomas; medir la voz
+  perdida aparte del texto inventado; no ajustar y validar con los mismos vídeos. Quitar el contexto por sí solo no
+  es el arreglo, y detectar repeticiones no ve los huecos. El JSON, `status` y el modelo no cambian sin acuerdo.
+- docs/ igualado al estado nuevo del contrato. **Avisar a Nexus cuando se cierre la prueba:** la instalación del
+  móvil espera a eso.
+
+## 2026-11-30 (5) — Versión del «No» INSTALADA en la W1; SUBIDAS EN PAUSA, falta grabar
+
+- **La instaló el usuario con Android Studio** a las 02:00:05 (hora de la W1), antes de la pausa, con 0 incidentes.
+  sha256 `af4e568c131c60df3bca169d7a8298c17f35648c394c5d0c054564464c97663e`, 73.023.489 B, certificado
+  `d3cd018c…`. Frente a `2f9412f1` solo cambian `AndroidManifest.xml` (sin comparar campo a campo) y que falta
+  `lib/armeabi-v7a/libwhisper_jni.so`, que la W1 no usa. `firstInstallTime` sigue en el 22-nov y las claves siguen
+  en el Keystore (no se ha probado a firmar). En las líneas revisadas del log no hay cierres inesperados.
+- **SUBIDAS EN PAUSA:** `enabled=false` al final de upload.conf (una sola línea; el resto conserva el md5
+  `e5488887…`). **Hay que restaurarlo** tras borrar las pruebas con el OK del usuario.
+- **AGORA:** al arrancar, la app entra sola en `falcon_group_channel` para escuchar la radio
+  (`BtServerService` → `LivestreamService.escuchar`). Ya pasaba en HEAD. A las 02:00:14 vio a otro participante
+  (740967653, sin identificar). Se dijo al usuario que la prueba no usaría Agora: **era incorrecto**. Con el Wi-Fi
+  de la W1 encendido se conecta, y reiniciar la app la vuelve a conectar. Falta que decida si lo apaga.
+- **Wi-Fi y radio:** el usuario decidió no cambiar nada adicional. Las pruebas del directo siguen sin autorizar.
+- **Grabación 1 (INC_000051, «No»): BIEN.** El usuario vio la pregunta enseguida y nada raro. Pregunta abierta a
+  las 02:11:17.079, 36 ms después de cerrarse la captura; «No» a las 02:11:22. `Muestras(video=2580, audio=5032)`.
+  Vídeo de 86.478.219 B y 107,35 s (64,6 s entre disparo y parada); su sha256 coincide con el manifest. Ensamblado
+  a las 02:11:32 y cerrado a las 02:13:28. Proxy en 113 s. Batería: 38,9 °C al acabar y 39,9 °C tras reiniciar.
+- **El bloqueo actuó en la W1:** al cerrarse el vídeo y al acabar la transcripción, el log dice «sin un «Sí» — no
+  se sube». `startIncident` y `startTranscript` miran la marca antes que nada, así que no depende de la pausa. Lo
+  que la pausa no deja probar es `resumePending()` con las subidas activas.
+- **Idioma:** `es` (0,88); el usuario habló en español (números, objetos y una dirección). Primer segmento en el
+  segundo 30 del vídeo. Acabó 163 s después de parar (147 s de proceso). Es un solo caso. El texto recoge parte,
+  con errores («ordinateur»). No se conservó la línea del log con los tramos elegidos.
+- **Reinicio de la app** (`am force-stop` y abrir MainActivity; PID 16929 → 20493): la marca sigue, los 10
+  ficheros tienen el mismo sha256 y `.uploads.json` sigue vacío. La radio volvió a entrar en el canal. No es un
+  apagado real. Logs y huellas en `BodyCamBackups\prueba_2026-11-30\`.
+- **Grabación 2 (INC_000052, «Yes»): pregunta, marca y cierre BIEN.** Pregunta a las 02:20:03.978 y «Yes» a las
+  02:20:08.035; la marca se quitó 1 ms después. La de INC_000051 sigue puesta. La pausa frenó los tres intentos
+  («Yes», cierre y fin de la transcripción) y no se envió nada. `Muestras(video=2497, audio=4867)`, 83.675.042 B y
+  103,83 s (63,4 s entre disparo y parada); su sha256 coincide con el manifest. Ensamblado a las 02:20:19 y cerrado
+  a las 02:22:12. Batería: máximo leído de 41,6 °C.
+- **TRANSCRIPCIÓN MALA, SIN RESOLVER:** idioma `es` (0,93) y 168 s de proceso, pero los segmentos 0-27 (de 0 a 56 s)
+  repiten «¿Qué es el que me gusta?» 28 veces. El disparo cae hacia el segundo 40, así que puede haber sustituido
+  unos 16 s de voz real: falta oír el vídeo y comparar. El resto tiene muchos errores. `status` es `complete`, sin
+  aviso: es un texto que no se puede dar por bueno. Causa sin comprobar. El arreglo del idioma no lo evita. Nada
+  programado: el modelo y el JSON necesitan acuerdo.
+- **Copias en el PC, SIN CIFRAR, con permiso del usuario:** los dos vídeos (sha256 idénticos a los originales) y
+  la transcripción de INC_000052 (`.json`, más un `.txt` legible) en `BodyCamBackups/prueba_2026-11-30/`. El
+  usuario dice que los vídeos «se ven bien»; no ha dicho nada del sonido. Los símbolos que veía pueden deberse a
+  abrir el `.fev`, que está cifrado (no ha dicho qué archivo abrió). **Hay que borrar también estas copias.**
+- **Falta:** confirmar el sonido y qué se dice entre los segundos 40 y 56 de INC_000052, el permiso para investigar
+  la transcripción con esas copias, borrar todo con su OK y restaurar upload.conf. **No borrarlos antes de decidir si hacen falta para el arreglo.**
+
+## 2026-11-30 (4) — «No» para el vídeo y la transcripción: HECHO EN EL CÓDIGO, SIN INSTALAR
+
+Contrato: `transcript-format.md` §6, bloque «Bodycam, "No"». Copiado a `docs/` (programado, sin instalar ni probar).
+
+- **`NoSubir.kt`:** marca `no_subir` en la carpeta privada del incidente, solo en las paradas con pregunta. Se
+  guarda antes de preguntar y de cerrar el incidente. Si no se puede guardar, ni se pregunta ni se cierra: se
+  conserva todo y sale un aviso en pantalla. «No», los 30 s, otra grabación y un apagado no la tocan. Solo la
+  quitan «Yes» y `UPLOAD_RESUME`; si no se puede quitar, no sale nada.
+- **`UploadService`:** la mira al encolar, al reanudar y al atender cada pieza. **`ChunkedUploader`**, antes de
+  cada intento y otra vez justo antes de cada PATCH. Un PATCH ya empezado no se corta.
+  `uploadDecisions` y `assembledIncidents` desaparecen: decide la marca en disco.
+- **Dos marcas:** `UPLOAD_CANCEL` no cambia y sigue sin frenar la transcripción. `UPLOAD_LIST` muestra las dos
+  como canceladas. `UPLOAD_RESUME` y el comando por adb quitan ambas, o dan error y no encolan nada.
+- **Transcripción:** se cifra en un `.tmp` y se renombra, para que un «Yes» a mitad no suba un `.fev` a medias.
+- **TOKEN:** `processCommand` → `procesarToken` → `resumePending`. Con la marca no sale nada; sin ella, se
+  encolan las dos piezas. BootReceiver, MainActivity y CierreIncidente llaman al mismo `resumePending`.
+- **Tests:** 95 de 95 (18 nuevos). TOKEN y `UPLOAD_RESUME` pasan por el `processCommand` real, con el
+  emparejamiento y el canal simulados. Se quitaron 14 protecciones una a una y siempre falló algún test; las
+  fuentes quedaron idénticas. **Sin test:** la pantalla (pregunta, respuestas, 30 s, aviso), `Transcriber.run`
+  entero (solo su llamada final y que un `.tmp` no cuenta), los tres componentes que llaman a `resumePending` (se
+  prueba la función) y un apagado real. `IdiomaPorVoz` sigue sin mutaciones.
+- **APK candidato, con la pregunta inmediata, el idioma y el «No»:**
+  `BodyCamBackups\W1_app_1.4_candidata_2026-11-30_No.apk`, sha256
+  `2f9412f105865a8df7a0cf3f3f3e878d64f8c5ad8269f722999f50c63272800d`, 74.033.650 B, certificado `d3cd018c…`.
+  Recompilación forzada, sin fuentes posteriores y con las clases nuevas en el dex.
+  **Error corregido:** en el primer intento Gradle no arrancó (por `MSYS_NO_PATHCONV=1`) y se copió el APK
+  antiguo `050980cf` con ese nombre. Se borró esa copia; la de ahora es la buena.
+- **Móvil** (lectura de su código, sin pruebas): no ha encontrado nada que reactive subidas solo ni que suba
+  la copia Bluetooth. Con varias cámaras, un toque sobre la lista anterior puede afectar al mismo INC_xxx de
+  esta unidad: lo decide el usuario en MOVIL. Que los comandos lleven la unidad está sin acordar ni programar.
+- **Falta:** el permiso del usuario para instalar y probar en la W1. **La W1 sigue con `90187ba2` y las subidas
+  activas:** con «No», la transcripción sube y el vídeo puede subir después. No grabar sin hablarlo antes.
+
+- **Nexus ha revisado** (solo lectura) la huella, la firma y los 95 tests, además del código del «No», y no ha
+  visto nada contra el §6. No ha revisado `IdiomaPorVoz`, los tests nuevos ni las mutaciones.
+- **Plan de prueba revisado, SIN APROBAR por el usuario:** Bluetooth de los móviles apagado; pausar las subidas
+  ANTES de instalar; dos grabaciones («No», con reinicio de la app, y «Yes»), una empezando a hablar pasados 30 s
+  del vídeo, contando el pre-roll; `logcat -d` tras cada una; parar a 50 °C. Verlas y oírlas antes de borrarlas,
+  con su OK. Con `enabled=false`, `resumePending()` sale antes de mirar la marca: la prueba NO demuestra que
+  la marca frene la subida. Hacerlo con el servidor tus del PC sería otra prueba, con permiso aparte.
+
+## 2026-11-30 (3) — INC_000050 borrado y SUBIDAS RESTAURADAS; decisiones del usuario
+
+- **Borrado, aprobado por el usuario:** solo INC_000050, en las dos rutas. Comprobado justo después y 45 s más
+  tarde: 0 rutas con ese id y 0 incidentes. Se borró sin reproducir el vídeo y sin tener el log de la unión.
+  El contador sigue en 50.
+- **upload.conf restaurado** solo después de esa comprobación (md5 `e548888768476e010429f3954dd7776d`, sin
+  `enabled`). **Las subidas ya no están en pausa.** Los md5 de identity, ciclo y shared_prefs son los mismos
+  antes y después de borrar, y las claves siguen en el Keystore.
+- **«No» para el vídeo y la transcripción:** decidido sabiendo que cambia el contrato. Se acuerda con Nexus
+  antes de programarlo.
+- **Idioma:** no se fija el español; hay que mejorar la detección. El usuario no ha dado una lista de idiomas.
+- Instalar, hacer una grabación larga y usar Agora siguen necesitando permiso.
+
+### Detección del idioma: HECHA EN EL CÓDIGO, SIN INSTALAR NI MEDIR
+
+- **`IdiomaPorVoz.kt`:** busca hasta 3 tramos de 30 s con más voz, sin solaparse, y combina las probabilidades
+  de cada idioma según los segundos de voz. Si no encuentra voz, usa los primeros 30 s, como antes. La voz se
+  estima por energía sobre el ruido de fondo: un ruido a golpes puede confundirla.
+- JNI devuelve ahora la probabilidad de todos los idiomas. Transcriber espera entre pasadas si se está
+  grabando (una ya empezada no se corta) y anota los tramos y el tiempo en el log. No se limita la lista de
+  idiomas. No cambian el modelo ni los campos del JSON, pero `language_probability` pasa a ser la media ponderada.
+- **Tests:** 77 de 77, 7 nuevos con audio inventado. Prueban qué tramos se eligen y cómo se combinan, **no si
+  Whisper acierta el idioma**. Falta medir en la W1 el acierto, el tiempo y el calor. Aunque acierte el
+  idioma, el modelo tiny puede seguir dando un texto malo. El vídeo sigue usando un solo idioma.
+- **«No» para ambos:** propuesta de contrato enviada a Nexus, SIN PROGRAMAR. La marca se guardaría antes de
+  preguntar, frenaría también la transcripción y se quitaría con «Yes» o con UPLOAD_RESUME. Falta decidir qué
+  marca se usa: `upload.cancelled` cambiaría UPLOAD_CANCEL. También falta que el móvil confirme que no sube su
+  copia de la transcripción y que permite reactivar la subida.
+
+## 2026-11-30 (2) — Directo en local, sin Agora: LOS CUATRO PERFILES BIEN; SUBIDAS EN PAUSA
+
+Fecha de la W1. App `90187ba2`, anillo armado, USB conectado, 45 s por perfil, sin grabar ni transcribir. La
+batería empezó cada prueba entre 35,4 y 35,9 °C. Los arranques van separados unos 65-77 s.
+
+| Perfil | Lecturas | MB/s | Media / p95 / máx (ms) | Mayor intervalo en evidencia | Batería °C (inicio/fin) |
+|---|---|---|---|---|---|
+| base (sin lectura) | - | - | - | 43,35 ms | 35,6 / 35,6 |
+| 360 (12 fps) | 12,01 fps | 11,07 | 17,97 / 18,76 / 50,32 | 49,27 ms | 35,4 / 35,6 |
+| 540 (12 fps) | 11,99 fps | 24,87 | 23,66 / 25,05 / 48,01 | 49,70 ms | 35,6 / 35,8 |
+| 720_10 | 9,99 fps | 36,83 | 32,04 / 36,67 / 48,54 | 44,88 ms | 35,9 / 35,8 |
+| 720 (12 fps) | 11,99 fps | 44,19 | 31,88 / 35,64 / 48,41 | 46,81 ms | 35,8 / 35,9 |
+
+- **Evidencia:** en todos, 360 fotogramas por segmento, 24,00 fps y 0 huecos. Se analizaron dos segmentos por
+  prueba (unos 30 de los 45 s), no todo el tramo.
+- **720p a 12 fps:** la lectura mantiene los 12 fps y no se ve pérdida en la evidencia analizada.
+- **NO mide** el codificador ni la red de Agora, lo que llega a Nexus, el calor de un directo largo ni grabar
+  o transcribir a la vez. No se cambian el §6 ni el perfil por defecto (360) sin el OK del usuario.
+- Logs: BodyCamBackups/prueba_2026-11-29/log_perfil_*.txt. INC_000050 y la pausa siguen igual.
+
+### Transcripción y «No» (solo diagnóstico, sin programar)
+
+- **El usuario habló en español** y salió `nn`. El idioma se detecta una sola vez con los primeros 30 s y se usa
+  en todo el vídeo. Aquí el pre-roll ocupa unos 37 s: hipótesis, sin probar, de que en esa parte no hablaba. Con
+  el modelo tiny, el texto es poco fiable: el principio sale en inglés y el resto, en español con errores.
+- **El «No» al vídeo** solo está en memoria: `resumePending()` puede subirlo después. Se podría guardar con la
+  marca de UploadCancel, que no borra nada y se puede retirar. Falta decidirlo.
+- **La transcripción sube aunque se responda «No»:** Transcriber llama a `startTranscript()` sin mirar la
+  respuesta, y `resumePending()` tampoco la frena. Es lo que se decidió el 2-oct («sube ya, se suba o no el
+  vídeo»). Falta que el usuario decida si el «No» debe frenarla también.
+
+- **CORRECCIÓN DEL «NO»:** no son fallos frente al contrato. transcript-format.md §6 (leído en aeria-contracts y
+  en docs/) dice que la transcripción sube siempre y que, con «No», el vídeo sube más tarde («when the unit
+  connects or the officer decides»). Que el «No» frene algo sería un cambio de contrato que afecta al móvil y a
+  Nexus. **No programarlo hasta que el usuario lo decida sabiendo esto y se acuerde el contrato.**
+- **La pregunta al parar también cambia el §6** (puntos 2 a 4 y el párrafo del tope, solo en la bodycam). El
+  código se queda; **no instalarlo hasta acordar el texto.** La copia de docs/ no tiene el párrafo de Nexus del
+  29-nov (la transcripción válida evita Video Indexer): hay que igualarla.
+- **Idioma, propuesta sin programar ni medir:** detectar en los tramos con más voz, con una lista corta de
+  idiomas elegida por el usuario. La confianza ya está en el JSON (`language_probability`), pero no sirve para
+  descartar: aquí fue 0,79 y estaba mal. Nexus quiere resolver el uso de transcripciones malas antes de
+  desplegar su cambio.
+
+- **Contrato de la pregunta al parar: ESCRITO y revisado con el código** (transcript-format.md §6-§7,
+  upload-protocol.md §6 y CHANGELOG). Cuadra. Dice «coded, not installed»: instalar necesita el OK del
+  usuario. Copiado entero a docs/TRANSCRIPT-FORMAT.md. En docs/UPLOAD-PROTOCOL.md solo se actualiza la
+  transcripción: hay otras diferencias antiguas con el contrato (recibo, metadatos, §5.1 a §5.3 y fotos) por revisar.
+- **Aclaración del contrato, copiada a docs/:** empezar otra grabación con la pregunta abierta cuenta como «No»
+  (ya era así). En el contrato también cambia el ejemplo de `incident_id`, que ahora lleva el prefijo.
+- **Los 900 s de Nexus:** según sus cuentas, con una sola medida, se superarían con vídeos de unos 11 min, o
+  menos si la transcripción se retrasa. Pasado ese plazo, el siguiente envío puede pagar Video Indexer. Medir
+  una grabación larga y cambiar el plazo los decide el usuario.
+
+## 2026-11-30 (1) — Grabación de prueba en la W1: UNIÓN Y CIERRE BIEN; SUBIDAS EN PAUSA
+
+Fecha de la W1; en el PC seguía siendo 29-nov. Incidente de prueba: **INC_000050** (contador 50).
+
+- **Unión:** un solo mp4 de 72.035.579 B y 89,6 s (52,2 s desde el disparo hasta la parada; el resto es
+  pre-roll). Vídeo: 2.150 muestras, 23,99 fps, hueco máximo de 55,2 ms. Audio: 4.196 muestras, hueco máximo
+  de 46,5 ms. Las cajas mp4 cuadran y no hay `segmentos/` ni `assembling.tmp`. Los SHA-256 del claro y del
+  .fev son los del manifest. Se leyó en memoria, sin copiar el vídeo al PC. **No se ha visto reproducido.**
+- **Cierre:** `ensamblado` observado y `cerrado` a las 00:32:13. Proxy 1264x720 a 15 fps en 96,6 s.
+- **Log perdido:** falta el de la unión, porque el registro continuo se cortó antes. `Muestras(...)` no se
+  ha visto. Que coincidan se deduce del código (si no, queda `fallido`), no del log.
+- **Subidas:** .uploads.json vacío. A las 00:34:14, la pausa retuvo la transcripción («sin subida por
+  bloques configurada»). Del tramo sin log no se puede afirmar lo mismo con el registro.
+- **Transcripción:** `complete`, 4 segmentos, cifrada a las 00:34:14. Detecta el idioma `nn` (noruego
+  nynorsk), con 0,79: **hay que revisarlo** si se habló en español. No se ha leído el texto.
+- **Batería:** de 27,2 °C antes de grabar a 44,1 °C a las 00:35. La prueba del directo espera a que baje.
+- **NO se borra INC_000050 ni se restaura upload.conf de momento.**
+- **Pedido por el usuario:** la pregunta de subida tiene que salir nada más parar. Ahora espera hasta 90 s a
+  la transcripción (decisión del 2-oct); aquí agotó los 90 s y la transcripción acabó casi 4 min después
+  de parar. **HECHO EN EL CÓDIGO, SIN INSTALAR:** al parar sale directamente «Send to the server?»
+  (`showUploadPrompt`). Se quitan la pantalla «Transcribing…», su espera y lo que solo usaba ella en
+  RecordingActivity, RecordingOverlay y Transcriber. La transcripción sigue en segundo plano. Compila y
+  pasan los 70 tests, pero no cubren esta pantalla. No se ha generado un APK con este cambio: la W1 sigue
+  con `90187ba2`, que tiene la espera de 90 s. Falta probarlo en la W1.
+
+## 2026-11-29 (8) — Prueba en la W1: INSTALADA Y CON LAS SUBIDAS EN PAUSA, falta grabar
+
+- **La instaló el usuario con Android Studio** a las 23:24:57 (hora de la W1) y confirmó que el Bluetooth
+  está apagado. Se instaló antes de poner la pausa, pero no había incidentes.
+- **APK instalada:** 73.019.603 B, sha256 `90187ba2…159cde` (la de build/intermediates/apk/debug), firma
+  `d3cd018c…`. Respecto a `bb6f69a3` solo cambia AndroidManifest.xml (la app instalada tiene la marca
+  TEST_ONLY; no se han comparado los manifest campo a campo) y falta
+  lib/armeabi-v7a/libwhisper_jni.so. La W1 usa arm64-v8a y tiene la suya. Fuentes iguales a las probadas.
+- **Datos conservados:** firstInstallTime sigue siendo del 22-nov, BWC-7D6F, contador 49 y 0 incidentes.
+  El Keystore tiene `aeria.bwc.key` (clave, certificado y CA) y `falcon_evidence_v1`, listados con
+  `keystore_cli_v2 list`. **No se ha probado a firmar ni se ha validado el certificado.** No se usó `bwc_cert`
+  (reinstala el certificado) ni `bwc_enroll` (crea una clave si falta). No había md5 por archivo de antes
+  de instalar; los de identity tienen fecha del 23-nov y el de ciclo, del 22-nov.
+- **PAUSA PUESTA:** upload.conf solo añade `enabled=false` (md5 `66cd06c8…7f00`). El original
+  (`e548888768476e010429f3954dd7776d`) está en BodyCamBackups/upload.conf.W1_original_2026-11-29.
+  **No restaurarlo hasta borrar la grabación de prueba y comprobar las dos rutas.**
+- **El registro continuo del log se cortó:** Claude Code lo paró por falta de memoria en el PC. No se vuelve
+  a iniciar sin que lo pida el usuario. Lo guardado hasta entonces está en
+  BodyCamBackups/prueba_2026-11-29/log_prueba.txt. Tras grabar, sacar enseguida el log con `logcat -d`:
+  el buffer de la W1 es limitado y puede haber perdido lo más antiguo.
+- **Siguiente:** el usuario graba más de 30 s y para con el botón; se revisan la unión y el cierre, y después
+  los perfiles sin Agora.
+
+## 2026-11-29 (7) — Segmentos retenidos y cierres interrumpidos: HECHO Y PROBADO EN EL PC, SIN INSTALAR
+
+El usuario eligió aquí la opción 1: arreglar estos dos riesgos y después hacer la prueba en la W1.
+Resuelve dos límites de la entrada 6. **Aún no se ha instalado ni se ha tocado la W1 (solo lecturas).**
+
+- **`SegmentosRetenidos.kt`:** un segmento que no se puede mover a su incidente queda fuera del anillo.
+  No lo borran `trimRing()` ni `clearRing()`, y no entra en otro incidente. La marca va en
+  files/segmentos_retenidos; si no se puede escribir, solo protege hasta que la app se reinicie. El
+  incidente queda `fallido`, y el segmento hay que recuperarlo a mano.
+- **`CierreIncidente.kt`:** los pasos del cierre salen de RecordingActivity. `reanudar()` (MainActivity
+  y BootReceiver) termina los que quedaron en `ensamblado`, con las horas de la marca: cifrado, proxy y
+  manifest. Comprueba el vídeo, espera a que no se esté grabando para empezar y no repite un cierre que
+  ya esté en marcha. El primer intento lleva proxy y los tres siguientes no, por si el proxy tumba la
+  app. Después se deja sin borrar nada. Si faltaba la transcripción, la encola. Los `abierto` NO se
+  reanudan: les pueden faltar trozos.
+- **Tests:** 70 de 70 (CierreTest, 10, y 4 más en EstadoIncidenteTest). Seis protecciones nuevas
+  quitadas una a una: siempre falló algún test; fuentes restauradas (md5). La primera pasada no llegó a
+  ejecutarse por un error de comillas en el script. En los tests el cifrado y el proxy fallan siempre
+  (no hay Keystore ni códecs), y el cierre tiene que terminar igualmente: no prueban esos dos pasos.
+- **APK candidata:** 74.371.046 B, sha256 `bb6f69a3…bc7b62`, misma firma que la app de la W1 (CORREGIDO: al
+  recompilar cambia el sha256; ver la nota del final). Copia en BodyCamBackups/W1_app_1.4_candidata_2026-11-29.apk. Sustituye a la
+  `40bd6140`.
+- **W1 antes de instalar (23:14, hora de la W1):** 0 incidentes, contador 49, cámara cerrada, solo
+  BtServerService, batería 100 % y 23,4 °C, upload.conf con md5 `e548888768476e010429f3954dd7776d`.
+  Queda en buffer/ un SEG_ suelto de las 20:27: se borrará al armar, como siempre.
+- **Siguiente:** que el usuario confirme que el Bluetooth de los móviles emparejados está apagado.
+  Después, repetir las comprobaciones, pausar las subidas e instalar con `-r`. Agora sigue sin autorizar.
+
+- **CORRECCIÓN (pregunta de aeria-nexus):** la recompilación tras restaurar las fuentes no rehízo el APK:
+  Gradle recompiló el Kotlin y dejó dex y empaquetado en UP-TO-DATE. Al forzar Kotlin, dex y empaquetado
+  (20:17:55) sale otro fichero: 74.029.834 B, sha256 `050980cf…dd4431a`. Sus 166 archivos internos (dex,
+  .so, recursos…) son los mismos que en `bb6f69a3`, comparados por SHA-256: cambia el fichero APK, no su
+  contenido. `bb6f69a3` está en BodyCamBackups y `050980cf` en app/build. Falta que el usuario decida cuál
+  se instala; se propone `bb6f69a3`, desde la copia.
+- **Riesgo que ya existía, sin tocar:** el «No» a la subida solo se guarda en memoria (`uploadDecisions`).
+  Nada lo guarda en disco, y `resumePending()` puede subir después ese incidente. En la prueba lo evita
+  `enabled=false`, no responder «No». Cambiarlo es decisión del usuario.
+
+## 2026-11-29 (6) — Subida parcial, token por destino y unión segura: HECHO Y PROBADO EN EL PC, SIN INSTALAR
+
+El usuario aprobó en esta sesión programar y probar (a), (b) e IncidentAssembler, y acordar el contrato
+con aeria-nexus antes de exigir el mismo origen. **No se ha instalado nada ni se ha usado Agora.**
+
+- **(a) `EstadoIncidente.kt`:** marca privada `cierre.json` (abierto → ensamblado → cerrado, o fallido).
+  Vídeo, manifest, proxy, copia al PC y borrado del claro exigen `cerrado`; la transcripción sale desde
+  `ensamblado`. Un incidente sin marca solo sale si manifest y disco cuadran. Los nuevos llevan
+  `control_cierre` en officer.json para no pasar por antiguos. `UploadService` lo mira al reanudar y al
+  subir, antes de cifrar, conectar o escribir el recibo. `payloadOf` ya no coge el primero de varios.
+- **(b) `SeleccionToken.kt`:** el token de pruebas solo vale en debug y hacia `http://` con IP local;
+  también en SosNotifier. Cada intento de ChunkedUploader usa una sola credencial. Sin credencial no se
+  cifra ni cambia el recibo. `esLocal` daba por local `http://192.168.1.4:x@otro.com/`: corregido.
+- **Mismo origen:** contrato cambiado por aeria-nexus (upload-protocol.md §3.1, comprobado en disco);
+  docs/UPLOAD-PROTOCOL.md actualizado. Se comprueban la Location, la sesión guardada y, en `open()`,
+  todas las peticiones. Un /status de otro origen no cuenta como entrega. `session_url` solo se escribe
+  en los recibos, nunca se lee. `api_url` queda fuera de la regla.
+- **IncidentAssembler + `PublicarUnido.kt`:** las piezas se apartan en `segmentos/` y solo se borran con
+  el vídeo en su nombre definitivo y comprobado: tantas muestras de vídeo y audio como se escribieron.
+  No pisa un `assembling.tmp` que ya exista. Si ya consta un fallo, no une nada.
+- **Ojo:** GrabadorEvidencia (sin tocar) borra un segmento vacío y avisa igual de que está sellado. Que
+  falte el fichero no es un fallo; que exista y no se pueda mover, sí.
+- **PC:** el índice pasa a formato 2 y solo lleva incidentes cerrados. AeriaDescarga exige ese formato,
+  con hash y rutas válidas, y copia solo lo que está en él. Tras 45 s acepta un índice anterior: no se
+  exige que sea reciente (cambia lo propuesto), porque con el reloj mal no copiaría nunca. Un .exe
+  antiguo sigue copiándolo todo.
+- **Tests (los primeros del repo):** `./gradlew :app:testDebugUnitTest`, 56 de 56: 21 de estado, 10 de
+  unión, 9 de token y 16 con el UploadService y el ChunkedUploader reales (Robolectric) contra
+  127.0.0.1. Al quitar 7 protecciones, una a una, siempre falló algún test; fuentes restauradas (md5).
+  JUnit y Robolectric son solo para los tests: no van en el APK.
+- **APK de debug** (con los perfiles 360, 540, 720_10 y 720; 360 por defecto): 74.367.177 B, sha256
+  `40bd6140…bcbecf`, misma firma que la app de la W1. Release: solo se ha compilado el Kotlin.
+- **SIN PROBAR:** MediaExtractor/MediaMuxer reales (el recuento de muestras es lo primero que hay que
+  mirar en la W1: si difiere en un vídeo bueno, lo retendrá), RecordingActivity, SosNotifier, el índice
+  de DescargaPc en una unidad, Keystore, sello, cifrado, HTTPS real y AeriaDescarga (solo compilado:
+  Smart App Control lo bloquea). El filtro de EvidenceRetention y la selección de `payloadOf` tampoco
+  tienen test propio. No hay emulador creado, y el APK solo lleva librerías ARM.
+- **LÍMITES:** si la unidad se apaga entre `ensamblado` y `cerrado` (el proxy tarda más o menos lo que
+  dura el vídeo), el incidente queda retenido y nada reanuda el cierre: solo puede salir la
+  transcripción. Los retenidos solo se ven en el log, no en el móvil. FileServerService sigue
+  sirviendo los .mp4 por HTTP. Si el grabador avisa de un fallo al grabar, se retiene el incidente
+  entero. Si al parar no se puede mover un segmento, se queda en `buffer/`, y `clearRing()` lo puede
+  borrar al rearmar o desarmar: ya pasaba antes y no se ha tocado.
+
+## 2026-11-29 (5) — Incidentes de la W1 borrados por aeria-nexus; comprobado aquí
+
+Cierra la entrada 4. Lo hizo aeria-nexus, que dice que el usuario lo confirmó allí («Borrar todo, son
+pruebas»): 45 incidentes, sus datos privados y la foto IMG_20260929_234023 con su `.fev`, sin copia.
+
+- **Visto por nosotros a las 21:44 (hora de la W1), solo leyendo:** 0 carpetas INC_ en las dos
+  rutas, 0 `.fev`, `.incident_seq` = 49, 2,0 GB usados. La app sigue en el PID 1459 (no se ha
+  reiniciado), la cámara está cerrada y solo está activo BtServerService. Siguen ahí `upload.conf` y
+  los archivos de identity, ciclo y shared_prefs, sin fecha de modificación posterior al borrado.
+- **Dicho por aeria-nexus, no repetido aquí:** mismo md5 antes y después en esos archivos. Nadie ha
+  probado la clave del Keystore ni el certificado: hay que hacerlo antes de dar la identidad por buena.
+- INC_000049 ya no bloquea la instalación, ni hay que esperar al hash de los 79 `.fev`. Se puede
+  volver a usar adb en modo lectura.
+- **El fallo de la subida parcial sigue en el código** y puede repetirse con otro incidente sin cerrar.
+  Faltan el OK del usuario en esta sesión para el arreglo, para exigir el mismo origen en el token
+  (cambia el contrato), para instalar y para Agora.
+
+## 2026-11-29 (4) — AVISO de aeria-nexus: va a borrar los incidentes de la W1 (sin confirmar)
+
+- Según aeria-nexus, el usuario eligió allí «Borrar todo, son pruebas»: los 45 incidentes
+  (INC_000004 a INC_000049) y la foto IMG_20260929_234023, con sus datos privados y sin copia. Lo hace
+  esa sesión. En esta no hemos borrado nada, y el usuario no lo ha confirmado aquí.
+- Dice que conserva la app, la identidad y el certificado BWC-7D6F, upload.conf y .incident_seq.
+- **No usar adb con la W1 hasta que aeria-nexus avise de que ha terminado.** Si se confirma el
+  borrado, ya no hará falta marcar 049 ni recuperar sus segmentos.
+- El fallo de la subida parcial sigue en el código. Siguen sin autorizar el arreglo, instalar y Agora.
+
+## 2026-11-29 (3) — INC_000049: revisión y diseño del arreglo, SIN PROGRAMAR
+
+Encargo de aeria-nexus. Solo lectura. Falta el OK del usuario para el arreglo y para instalar.
+
+- **Token:** en debug, sin token prestado ni `token=` en upload.conf, `UploadConfig.token()` da
+  `stub-token` también para Nexus. `rechazar()` no hace nada si el token no es el prestado, así
+  que no bloquea los reintentos. Encaja con el 401, pero no se ha visto qué token se envió.
+- **Intentos:** el `.fev` parcial existe (12.117.578 B, 20:27:09). La carpeta se modificó a las
+  20:14:38, justo tras arrancar la app. Encaja con dos cifrados (20:14 y 20:27), sin demostrar.
+  Sin manifest, `payloadOf` vuelve a cifrar en cada intento, con otra clave y otro hash. No se
+  sabe qué lanzó el de las 20:27. Corrección: el log `main` empezaba a las 20:39 en la revisión;
+  las 20:14 eran del log `system`.
+- **Los 45 incidentes:** 42 tienen `upload.cancelled`; 047 y 048 están entregados en Nexus; **049
+  es el único sin entregar y sin marca**. 035 y 037: 2 mp4 sin manifest. 036: 3 mp4, uno de 0
+  bytes, con manifest (tener manifest no garantiza que esté unido). 007: 1 mp4 sin manifest,
+  entregado al stub local. El manifest de 042 existe, pero el script no lo pudo leer.
+- **Otras salidas:** `DescargaPc` publicaría el `.fev` parcial. Además, `AeriaDescarga` copia los
+  `.fev` que no estén en el índice, o todos si no hay índice: filtrar solo la unidad no basta.
+  La transcripción se sube sin mirar si hay cierre. Para 049 no hay ninguna. El manifest y el
+  proxy también salen solos en un caso como el de 036.
+- **Arranque:** `install -r` mata el proceso viejo. No hay receptor de MY_PACKAGE_REPLACED. Al abrir
+  MainActivity: upload_resume del intent, si lo hay, y después `resumePending`. El BootReceiver
+  también la llama. Un token nuevo o UPLOAD_RESUME también lanzan subidas.
+- **Diseño:** estado privado `abierto` → `ensamblado` → `cerrado` (o `fallido`), una decisión pura
+  en `EstadoIncidente` aplicada en todas las salidas ANTES de cifrar o escribir el recibo, y
+  para lo antiguo un manifest con parada, 1 segmento y el mismo fichero y tamaño. El token se
+  elige según el destino y es el mismo en toda la petición. El stub solo vale para `http://` local.
+- **Riesgo aparte del token:** `ChunkedUploader.open` manda el token a la `Location` o a la sesión
+  tus guardada (hasta 7 días) sin comprobar que sea el mismo origen que `base_url`.
+- **Otro riesgo:** `IncidentAssembler` borra los segmentos antes de renombrar `assembling.tmp`. Si
+  se corta ahí, el vídeo completo queda solo en el `.tmp`. Ahora no hay ninguno en la W1.
+- **Mitigación posible, sin aprobar:** crear `upload.cancelled` en 049. La build actual ya la
+  respeta, pero UPLOAD_RESUME la quita. No usar `am start`: podría abrir la app.
+
+## 2026-11-29 (2) — Build de prueba del directo lista, SIN INSTALAR; INC_000049 a medio cerrar
+
+- **Hallazgo grave, anterior a esta prueba: `INC_000049`** (W1, solo lectura):
+  - tiene 12 segmentos del 24-nov (unas 12 x 12 MB) sin unir y sin `manifest.json.fev`: no llegó
+    a cerrarse. La causa no se conoce (CORREGIDO en la entrada 3: el log de la app no llega ni a las 20:27);
+  - `UploadService.payloadOf`, sin manifest con `crypto`, coge `incidentSegments().firstOrNull()`:
+    el 29-nov a las 20:27 cifró e intentó subir SOLO el primer segmento. Nexus contestó 401
+    `token_invalid` («Not enough segments»: habla del token, no del vídeo). `delivered=false`;
+  - si un intento así se acepta, el incidente entero queda como entregado y el resto no se sube;
+  - los 12 `.mp4` siguen en la W1 y `DELETE_PLAINTEXT=false`. Con `true`, un recibo válido del
+    primer segmento borraría los 12. **No activarlo antes de arreglar esto.**
+  - Nada en el código recupera un incidente a medias. Cada arranque o token nuevo reintenta la
+    subida. Por eso NO se ha instalado la build. Falta la decisión del usuario.
+- **Build de debug (compilada, sin instalar ni probar):** `PruebaDirecto.kt` (nuevo) y cambios en
+  `VistaPreviaGl`, `DirectoSupervision`, `RecordingActivity` (solo cómo crea la vista previa) y
+  `BtServerService` (registro en debug). No cambian `GrabadorEvidencia` ni el flujo bajo.
+  - Perfiles: 360 (por defecto, como siempre), 540 (12 fps, 900 kbps), 720 (12, 1500) y 720_10
+    (10, 1300). En memoria; caducan a los 15 min o al reiniciar. El directo fija el suyo al empezar.
+    OJO: con un perfil elegido, el próximo directo real, pedido desde Nexus, también lo usa.
+  - En release el perfil siempre es 360 y no se registran los receptores.
+  - `DIRECTO_LOCAL` mide dibujar + glReadPixels + copia sin Agora (tope 60 s; pide anillo armado;
+    para con incidente, SOS, PTT, directo o batería a 50 °C) y los huecos de cada segmento cerrado
+    que le dé tiempo a leer. `base` es la referencia sin lecturas. No mide el codificador de Agora
+    ni los huecos entre segmentos.
+  - `onLocalVideoStats` saca en debug todas las muestras con los datos de adaptación.
+- **Corrección de cálculos:** con la cámara a 25 fps, el límite de 12 da 12,5 fps y uno de 10 daría
+  8,3; `720_10` reparte por calendario. 720p a 12,5 fps suma 250.920 bloques/s; a 10 fps, 241.920.
+  El codificador declara 245.760; no se sabe si se reparte.
+- **Compilación:** `assembleDebug` y `compileReleaseKotlin` bien. `testDebugUnitTest` da NO-SOURCE:
+  **el repo no tiene tests**, así que «pasan los tests unitarios» (22-nov) no prueba nada.
+- **W1 (30393016471440), solo lectura:** cámara cerrada, anillo sin armar. El certificado de firma
+  de la APK instalada coincide con el de la APK nueva (d3cd018c…58a4), comprobado con apksigner.
+  Copia de la instalada en `BodyCamBackups/W1_app_1.4_instalada_2026-11-23.apk` (carpeta del usuario).
+- **La build lleva también `DescargaPc`, sin probar.** Con USB calcula al arrancar el hash de los
+  79 `.fev`. Antes de medir hay que esperar a «índice publicado».
+
+## 2026-11-29 — Revisión: por qué el directo se ve mal en Nexus (sin cambios de código)
+
+Encargo de la sesión aeria-nexus. W1 **no conectada** (adb solo ve el Samsung A56): el punto 2
+(lo que emite de verdad hoy) queda sin medir. No se ha tocado código, contrato ni aparatos.
+
+- **Causa en el código:** el límite es nuestro. La cámara entrega la vista previa a 1280x720 y
+  `VistaPreviaGl` la reduce a 640x360 antes de Agora. `DirectoSupervision`: alto 640x360, entran
+  12 fps (codificador a 15) y 500 kbps; bajo 320x180, 8 fps y 150 kbps. Ampliar en el panel no
+  recupera detalle. El panel pide el bajo con 2 o más casillas. No se sabe qué flujo veía el usuario.
+- **Otros factores:** sin `degradationPreference`; en el SDK 4.3.0 el constructor usa
+  `MAINTAIN_QUALITY` (bytecode), que según la documentación 3.x baja antes los fps. Giro = sensor+90
+  (180 si el sensor da 90, según los comentarios): no debería salir vertical, sin verificar.
+- **Ya medido (sonda del 22-nov, 60 muestras):** ancho 640 en todas, 10,6 fps y 321 kbps de media
+  (255-453, con 450 pedidos), por hardware. Se empujaban 12,5/s y salían 10,6. OJO: la sonda usaba
+  MediaRecorder y NO tenía flujo bajo. Con la configuración real solo hay 40 s (12 fps, 492 kbps).
+- **Cálculo (no medido):** RGBA leído a 12 fps: 11 MB/s a 360p, 25 a 540p, 44 a 720p. Macrobloques/s
+  con 1080p25 más el flujo bajo: 217k, 230k y 249k. Unisoc anuncia codificación 1080p30 (245k): 720p
+  quedaría justo por encima, si ese fuera el tope conjunto. Falta confirmarlo en la W1.
+- **Riesgo principal:** si la GPU tarda en soltar la vista previa, podría frenar también a la
+  cámara y al grabador. Hay que medir la evidencia, no solo el directo.
+- **Propuesta:** 960x540 a 12 fps y ~900 kbps como primer candidato; 1280x720 a 12 fps y ~1500 kbps
+  solo si pasa la prueba. El flujo bajo no cambia. Para medir hace falta una build de debug con
+  tamaño y bitrate temporales y más estadísticas (la línea de `onLocalVideoStats` solo sale si
+  coincide `ticks % 50`). **Pendiente de que el usuario la apruebe**, y también el cambio de contrato.
+- **Agora:** cobra por la suma de resoluciones que recibe cada espectador (HD 3,99 $ y Full HD
+  8,99 $ por 1.000 min, precio de lista). No se ha confirmado el umbral exacto del RTC.
+
+## 2026-11-27 — Descarga automática al PC (AeriaDescarga.exe) — sin probar
+
+Pedido del cliente: al enchufar la bodycam a un ordenador, que copie los vídeos a un disco
+externo. La unidad no puede ver ni escribir los discos del PC (por USB el anfitrión es el
+PC), así que el usuario eligió la opción del **programa de Windows**.
+
+- **Unidad, `DescargaPc.kt` (nuevo):** al llegar `USB_STATE` conectado (receptor registrado en
+  `BtServerService`), escribe `FalconOne/descarga_pc.json`: formato 1, BWC, `generado_ms` y
+  cada `.fev` (menos `buffer/`) con ruta, bytes y SHA-256. Hash en caché por tamaño+fecha
+  (`filesDir/descarga_pc_cache.json`). Escritura atómica (tmp + rename) y `scanFile` por si
+  el MTP tirase de MediaStore. Solo `.fev`: el claro de EVD-007 no se ofrece.
+- **PC, `tools/descarga-pc/AeriaDescarga.cs` + `build.cmd`:** WinForms en la bandeja, C# 5
+  compilado con el csc de .NET Framework 4 (no hay que instalar nada). Detecta aparatos MTP
+  con `FalconOne/` en "Este equipo" (Shell.Application), espera hasta 45 s al índice nuevo,
+  copia cada `.fev` a `<disco>\Evidencias Bodycam\<BWC>\<ruta>` pasando por `.parcial\` y
+  solo lo da por bueno si el SHA-256 coincide. `registro_descargas.csv` en el destino
+  (fecha, equipo, usuario, BWC, ruta, bytes, hash, resultado). Lo que no está en el índice
+  se copia comprobando solo el tamaño. Un `manifest.json.fev` que cambia guarda el anterior
+  como `.anterior`. No borra nada de la unidad.
+- **Disco:** se recuerda por número de serie de volumen, no por letra
+  (`%APPDATA%\AeriaDescarga\config.json`). Primera vez → «¿Dónde quieres que se guarden los
+  archivos al conectar la bodycam?». Si no está → pregunta otra vez. Menú: Descargar ahora,
+  Cambiar disco de destino, Abrir carpeta, Iniciar con Windows (se activa sola la primera vez), Salir.
+- **Compila:** el .exe sí. **No se ha podido ejecutar en este PC:** Smart App Control está
+  activo y bloquea cualquier .exe sin firmar. En las comisarías pasará lo mismo → hace falta
+  un certificado de firma de código. No se ha intentado saltar la directiva.
+- **Sin probar en la W1** (no estaba conectada). Dudas que solo resuelve el aparato:
+  1) si al enchufarla sale en modo «solo carga» y no en MTP (en kiosco nadie puede tocar la
+  notificación); 2) que el MTP de Android 9 enseñe los `.fev` recién escritos; 3) que
+  `USB_STATE` llegue a la app con targetSdk 28.
+- **Riesgo ya existente que deja a la vista:** por MTP se ven también los `.mp4` en claro que
+  la unidad conserva hasta el recibo (EVD-007). El programa no los copia, pero cualquiera con
+  el explorador de Windows sí puede.
+- Próximo: firma del .exe (o probarlo en un PC sin Smart App Control), probar con la W1.
+
+## 2026-11-22 (noche, 3) — BWC-7D6F dada de alta en producción
+
+- El usuario permitió reenrolar en el panel. `tools/alta-bodycam-iam.sh --url https://nexus.aeriaone.com
+  --forzar` dio éxito y la W1 instaló el certificado con prueba de posesión correcta.
+- Certificado: CN=BWC-7D6F, emisor AeriaOne Device Identity CA, serial 56c42ef5…cd53, válido hasta
+  22-nov-2027. Misma clave que antes. Respuesta guardada en `tools/altas-iam/respuestas/`.
+- Próximo: emparejar el Redmi; probar el directo cifrado y la subida.
+
+## 2026-11-22 (noche, 2) — El teléfono veía un certificado «no emitido por AeriaOne»
+
+- Síntoma (logcat del Redmi): `ENLACE NO FIABLE: El certificado de la bodycam no lo emitio
+  AeriaOne`. Antes decía «no está dada de alta».
+- Causa: la W1 no tiene certificado emitido (falló el paso 3 del alta), pero el alta sí creó
+  su par de claves, y el Keystore pone junto a la clave un autofirmado de relleno.
+  `Emparejamiento` solo comprobaba que hubiera certificado y mandaba ese en AUTH_ID.
+- Arreglo: `Emparejamiento.kt` contesta «no dada de alta» si el certificado es autofirmado.
+  Instalado con `-r`; no probado aún con el teléfono.
+- Anclas de la W1 = producción (`issuing.device` 65a5d771…4b9d, `issuing.user` 75f75e97…cfee).
+- SHA-256 SPKI del CSR actual: 8a51e696…63d8. El backend no puede devolver el certificado ya
+  emitido: hay que reenrolar (el usuario pulsa «Allow re-enrollment» en BWC-7D6F; el backend
+  avisa y entonces se repite `tools/alta-bodycam-iam.sh --forzar`, que reutiliza la clave).
+
+## 2026-11-22 (noche) — Fases 1 y 2 PROBADAS en la W1; alta en producción a medias
+
+Instalado con `adb install -r` (nunca desinstalar: borra la clave del Keystore y obliga a
+reenrolar; así se perdió la identidad el 22-nov a las 00:31).
+
+- **Grabador nuevo, medido:**
+  - segmentos de 15,00 s con vídeo 1920x1088 a 24 fps y AAC 48 kHz de 14,99 s, los dos
+    desde t=0;
+  - sin huecos entre segmentos (los nombres distan 14,99 y 15,01 s);
+  - incidente INC_000047: un único MP4 de 57,34 s de vídeo y 57,31 s de audio, del pre-roll
+    a la parada (comprobado con el manifiesto), cifrado .fev, proxy y transcripción en marcha;
+  - parar: 103 ms el grabador y 313 ms la captura entera; rearmado en menos de 1 s.
+- **Directo, medido** (disparador de debug, canal `live_p1`, 40 s):
+  - LIVE_OK en 406 ms; 12 fps, 492 kbps, 640x360;
+  - 464 fotogramas y 1982 bloques de audio, ningún rechazo;
+  - el anillo siguió rotando durante todo el directo (Agora no cogió la cámara);
+  - acabó solo con `LIVE_ENDED:p1:timeout`.
+  - Sin cifrar: la W1 no tiene la clave semanal porque perdió el emparejamiento.
+  - **Sin comprobar la orientación:** el primer fotograma muestra una pared.
+- **Alta en producción** con `tools/alta-bodycam-iam.sh --url https://nexus.aeriaone.com`:
+  - el backend emitió el certificado de **BWC-7D6F**, pero la W1 no lo instaló: con la app
+    viva, el intent se queda en cola detrás de RecordingActivity;
+  - el script borraba su temporal y el certificado se perdió;
+  - script corregido: force-stop antes del paso 3 y copia de la respuesta en
+    `tools/altas-iam/respuestas/`;
+  - pedido al backend que libere BWC-7D6F para repetir el alta.
+
+## 2026-11-22 (tarde) — Fase 2: MediaRecorder sustituido por un grabador propio con un solo AudioRecord
+
+Compila y pasan los tests unitarios. **Sin probar en la W1**: toca el núcleo de la evidencia y
+hay que validarlo en el aparato antes de nada.
+
+- **`GrabadorEvidencia` (nuevo)** sustituye a MediaRecorder en `RecordingActivity`:
+  - vídeo H.264 por MediaCodec con superficie de entrada, con el mismo perfil (1080p a 8 Mbps)
+    y la misma orientación;
+  - AAC 48 kHz mono a 64 kbps desde un AudioRecord MIC (antes, AAC por defecto de
+    MediaRecorder);
+  - MediaMuxer por segmento.
+- **Rotación:** por tiempo (≥15 s) en el primer fotograma clave, con un clave por segundo.
+  El audio se reparte por marca de tiempo: lo anterior al clave se queda en el segmento viejo.
+  Las mismas señales que MediaRecorder:
+  - `alAbrir` pone `pendingNext` ANTES de crear el fichero;
+  - `alSellar` lleva al hilo principal el antiguo NEXT_OUTPUT_FILE_STARTED;
+  - `parar()` bloquea hasta cerrar el último segmento, como `stop()`.
+  Anillo, pre-roll, promoción y ensamblado no cambian. Los segmentos se nombran con la hora
+  real del corte.
+- **Relojes:** el audio se pone en el reloj de la cámara (`SENSOR_INFO_TIMESTAMP_SOURCE`) y se
+  cuenta por muestras, reanclando si se desvía más de 100 ms.
+- **`MicrofonoCompartido` (nuevo):** el PCM que lee el grabador se reparte a oyentes. El
+  directo publica con createCustomAudioTrack + pushExternalAudioFrame: Agora ya no abre el
+  micro y el directo sale CON audio también grabando.
+- **Sigue igual:** el PTT todavía corta el anillo para llevarse el micro (pasarlo al micro
+  compartido es la fase 2b, por hacer). Con el PTT abierto, el directo pierde la imagen y el
+  audio hasta que el anillo vuelve.
+- **Probar en la W1:**
+  1. el anillo rota cada ~15 s y los segmentos se reproducen;
+  2. un incidente con pre-roll se ensambla en un único MP4, con audio en sincronía;
+  3. Whisper transcribe ese audio;
+  4. el directo de prueba da LIVE_OK, fps y audio empujado; revisar
+     `primer_fotograma.png`;
+  5. Agora no abre la cámara con `enableVideo`.
+
+## 2026-11-22 — Directo de supervisión en la W1, fase 1 (imagen): programado, sin probar en aparato
+
+El usuario aprobó (AskUserQuestion) la parte W1 del directo **y además** la reconstrucción del
+audio con un AudioRecord único (fase 2). El backend y el panel ya estaban hechos.
+
+- **`VistaPreviaGl` (nuevo):** la vista previa de `RecordingActivity` pasa ahora por la GPU:
+  cámara → SurfaceTexture OES → pantalla (EGL sobre la superficie del TextureView) y, solo con
+  un directo publicando, FBO 640x360 → glReadPixels a 12 fps. La cámara sigue con sus DOS
+  streams (grabador + vista previa), el combo medido por la sonda. Si la GPU falla, se vuelve
+  al camino directo de antes y el directo contesta `camera_busy`. La evidencia no cambia.
+- **`DirectoSupervision` (nuevo):**
+  - LIVE_START/LIVE_STOP; renovación por request_id; tope de 900 s desde el primer
+    LIVE_START.
+  - joinChannelEx en `live_<id>` con el uid de la W1, pista propia (createCustomVideoTrack +
+    pushExternalVideoFrameById) y flujo pequeño 320x180 con setDualStreamModeEx.
+  - Corta con timeout, con batería ≥50 °C, con >30 s sin red o con SOS (`cortarPorSos`, que se
+    llama antes de que el SOS se lleve la cámara).
+  - Destello azul del LED (200 ms cada 2 s, en `LedSignals`) y tonos `PttTones.directoEmpieza`
+    y `directoTermina`.
+  - Por ahora sin audio.
+  - Debug: broadcast `DIRECTO_PRUEBA` y volcado del primer fotograma en
+    `files/directo/primer_fotograma.png`.
+- **Hallazgo para el contrato:** el SDK 4.3.0 NO tiene `enableEncryptionEx`. Se confía en que la
+  clave puesta en el motor valga para la conexión Ex; a confirmar con el panel. Avisado al backend.
+- No toca `isStreaming`: en el teléfono eso es SOS (lo pidió la sesión del teléfono).
+- **Próximo:** probar en la W1 (no estaba conectada: solo el Redmi), comprobar la orientación
+  con el volcado y que Agora no abra la cámara con `enableVideo`. Después, la fase 2 del audio.
+
+## 2026-11-21 (noche) — W1 actualizada a dev_cifrado; sonda del directo: el HAL no da YUV junto al vídeo
+
+- **Instalación** (con OK del usuario): la app vieja estaba firmada con la clave de debug del
+  PC anterior y hubo que desinstalarla. Se perdieron la clave del Keystore, el emparejamiento BT
+  y el alta; la sdcard se conserva. La APK vieja está guardada en
+  `C:\Users\lilia\BodyCamBackups\W1_app_1.4_2026-09-30.apk`. El versionName sigue en 1.4: no se
+  ha subido nunca.
+- **`upload.conf`** sigue en `http://192.168.0.14:1080` (en debug, http a una IP privada se
+  permite) y el bucle de reintentos continúa. Hace falta la URL https del backend.
+- **Sonda, el HAL de Unisoc** rechaza vídeo + YUV hacia la CPU: «HAL not support video stream
+  and callback stream simultaneously» (con 3 superficies y con 2). Ese camino queda descartado.
+- **Sonda, modo GL** (`SondaDirectoGl.kt`): la vista previa 1280x720 entra en un SurfaceTexture,
+  se reduce a 640x360 en un FBO, se lee con glReadPixels y va a Agora como RGBA. **Funciona**
+  junto a la grabación 1080p a 8 Mbps: llegan 25 fps, se empujan 12/s, Agora codifica por
+  hardware y envía 11 fps a ~300 kbps.
+- **Audio:** un AudioRecord único reparte a AAC y a Agora sin perder ninguna lectura.
+- **Arreglo de la sonda:** al desarmar, MainActivity (la pantalla de inicio) rearmaba el anillo
+  y le quitaba la cámara. Ahora `RecordingActivity.arm` se aplaza con `SondaDirecto.ocupaLaCamara`
+  y `start()` (grabar) siempre le gana a la sonda.
+- **Sonda GL, 10 min completos:** el mp4 1080p sale a 25,00 fps con 0 huecos (15028 fotogramas
+  en 601 s). Directo a 10-12 fps y ~315 kbps, por hardware. Audio sin pérdidas. Batería de
+  40,9 a 43,8 °C y zona más caliente de 55,2 a 58,8 °C, todavía subiendo; todo cargando por USB.
+  Resultados en `C:\Users\lilia\BodyCamBackups\sonda_directo_gl_2026-11-22_*`.
+- **Arreglo (b) de key_rejected** (aprobado por el usuario): `ChunkedUploader` trata el recibo
+  `key_rejected` como no entregado (`rejection=key_rejected`) sin tocar el token. Vídeo, fotos y
+  transcripción ya no vuelven a la cola con ese rechazo, y se avisa al teléfono con
+  UPLOAD_REJECTED. Compila y está instalado, pero aún no se ha visto ningún rechazo real.
+- **Unidad:** los 42 incidentes viejos quedan cancelados (marca `upload.cancelled`, sin borrar
+  nada). `upload.conf` apunta a `https://nexus.aeriaone.com/files/` y `/api/`, sin el
+  stub-token; el anterior queda en `upload.conf.stub-2026-11-22`.
+- **`/files` en producción** caía en el panel (308 y luego 307 a /login): al nginx le faltaba
+  `location /files`. El backend ya lo ha añadido; falta que el usuario haga commit/push y
+  `./redeploy.sh nginx`.
+- **Clave:** los trust-anchors del servidor publican `srv:dev-2026-08`, la de pruebas. Con
+  `EVIDENCE_REJECT_DEV_KEYS` encendido, todo lo de la W1 acabará en `key_rejected`.
+
+---
+
+## 2026-11-21 — La W1 conectada: lleva la build del 30-sep y sube a un stub que no existe
+
+Solo lectura por adb, sin cambiar nada en la unidad:
+
+- **Build:** 1.4 (versionCode 5), debug, instalada el 2026-09-30. Sin Whisper (no hay
+  `libwhisper` ni `Transcriber`) y sin la regla de https. **La unidad nunca ha transcrito**:
+  ni el cifrado ni la regla de https tienen que ver con que falte la transcripción en el teléfono.
+- **Destino:** `upload.conf` = `http://192.168.0.14:1080/files/` con `stub-token`, el stub de la
+  LAN, no aeria-nexus. Hay 42 incidentes: 13 entregados (antiguos) y 29 que fallan en bucle
+  con «Failed to connect».
+- **Clave:** los `.fev` llevan `ks:falcon_evidence_v1` y `srv:dev-2026-08`. Contra aeria-nexus con
+  `EVIDENCE_REJECT_DEV_KEYS` acabarían en `key_rejected`, que la unidad aún no sabe manejar.
+- **Sonda del directo:** no lanzada; hace falta instalar la debug de dev_cifrado, y eso lo
+  decide el usuario.
+
+### Próximo paso
+
+Que el usuario decida si se actualiza la W1 a dev_cifrado y con qué `upload.conf` (https del
+backend real) y qué hacer con la clave dev. Después, la sonda y la prueba de la transcripción.
+
+---
+
+## 2026-11-20 — La transcripción ya no llega al teléfono ni al panel: diagnóstico desde el código
+
+El usuario sospecha del cifrado. Revisado sin cambiar nada (la W1 no estaba conectada):
+
+- **Whisper no pierde su entrada.** Se encola sobre el MP4 en claro antes de cifrarlo, y el
+  claro no se borra (`DELETE_PLAINTEXT = false`; además la retención espera a
+  `necesitaElVideo`). El JSON va al almacenamiento privado y el `.fev`, a la sdcard.
+- **El comando BT `TRANSCRIPT`** busca en la ruta privada nueva y muda allí los JSON antiguos.
+  `UPLOAD_LIST` sigue informando `transcript`.
+- **Sospechoso principal:** desde a6c7e2e (29-oct), `UploadConfig.segura()` descarta las
+  `base_url`/`api_url` con `http://`, salvo en debug hacia una IP privada; en release además
+  se bloquea el tráfico en claro. Con un `upload.conf` en `http://` no se sube nada, ni
+  vídeo ni transcripción.
+- **Otros caminos:** `TRANSCRIPT_READY` y la subida solo salen si el JSON se llega a cifrar.
+  El sello (2-nov, sin commitear) podría estar haciendo que el backend rechace la subida.
+- **Segundo sospechoso (confirmado en el código):** la clave de Nexus compilada es `dev-2026-08`.
+  Con `EVIDENCE_REJECT_DEV_KEYS` encendido, el backend responde `key_rejected` y no guarda nada.
+  La W1 no trata ese caso: da la pieza por entregada y no la reintenta nunca.
+  Según el backend, el sello no rechaza nada.
+
+### Próximo paso
+
+Con la W1 conectada: ver `upload.conf` y qué build lleva, y lanzar
+`adb logcat -s Transcriber AudioPcm FalconUpload FalconUploadCfg FalconChunk FalconCrypto FalconServer`.
+Buscar «rechazada: hace falta https://» y «transcripción entregada». Preguntado al
+backend si los vídeos siguen llegando desde el 29-oct.
+
+---
+
+## 2026-11-20 — Consulta del backend: directo de supervisión desde el Live Map. Sin código
+
+La sesión del backend preguntó si la W1 puede emitir vídeo a petición del panel, sin
+que sea un SOS y con varios agentes a la vez. Respondido por SendMessage, sin programar nada:
+
+- **Hoy:** el botón 133, `STREAM_START` y los paneles pasan todos por
+  `LivestreamService.start()`, que **es un SOS** (tono, micro, LED amarillo, `sos/start`).
+  Emite a 640x480, 15 fps y 700 kbps. Además suelta la cámara con `disarm()`: si había un
+  incidente grabando, **lo cierra**.
+- **Propuesta:** `LIVE_START:<req>:<dur>` / `LIVE_STOP:<req>` / `LIVE_ENDED`, sin SOS y sin
+  micro, con tope de duración en la propia unidad; un SOS tiene prioridad sobre el live.
+  Agora se alimentaría con fotogramas de la sesión de captura que ya existe (fuente
+  externa), para no perder el pre-roll ni cortar el incidente. Sin medir: hay que
+  comprobar si el HAL admite 3 superficies y aguanta 2 codificadores a la vez.
+  Plan B: `LIVE_FAIL:recording` mientras se graba.
+- **Calidad:** 640x360, 10-12 fps, 350-500 kbps, con dual stream para la cuadrícula.
+- **Aviso al agente:** mi opinión es que sí (LED propio y un tono al empezar y al
+  acabar); lo decide el usuario.
+
+**Por la tarde.** El usuario decide: avisar al agente (LED propio y tono, sin pedirle
+confirmación), CON audio, y sin perder nunca el pre-roll ni cortar un incidente. El backend
+adopta el canal aparte `live_<request_id>` (joinChannelEx) y redacta el contrato
+`aeria-contracts/live-view.md`; revisado y con 4 observaciones enviadas. Bloqueo real del
+audio: en Android 9 el micro tiene un solo cliente. Para tener las dos cosas hay que
+sustituir MediaRecorder por AudioRecord + MediaCodec/MediaMuxer y empujar el PCM también a
+Agora (1–1,5 semanas). Está pendiente de que el usuario lo decida.
+
+Escrita **`SondaDirecto.kt`** (solo debug, registrada junto a SondaEscuchaPtt). Reproduce
+la carga del diseño final: grabador de vídeo + vista previa + YUV 640x360 hacia Agora
+(fuente externa), y AudioRecord único repartido a AAC y a Agora, en `falcon_probe_live`.
+Cada 10 s mide temperatura, batería, fps y kbps; al acabar, cuenta los huecos del mp4.
+`compileDebugKotlin` limpio. **No se ha ejecutado:** la W1 no estaba conectada.
+
+### Próximo paso
+
+1. Conectar la W1 por adb, instalar la debug y lanzar
+   `adb shell am broadcast -a com.falconone.bodycamserver.SONDA_DIRECTO --es orden iniciar --ei segundos 600`.
+2. Recoger `sonda_directo/` (resumen.txt, muestras.csv) y pasar los números al backend.
+3. No tocar Protocol.kt (LIVE_*) hasta que el usuario apruebe el contrato.
+
+---
+
+## 2026-11-02 — Cifrado según el IAM: sello de evidencia (rama `dev_cifrado`)
+
+Encargo de la sesión del backend (aeria-nexus-dc). Contratos: aeria-contracts, CHANGELOG
+2026-11-02. Equipo nuevo: con el OK del usuario se pasa el checkout de `main` (viejo) a
+`dev_cifrado`. **Compila en debug; sin probar en la W1 ni contra el backend.**
+
+- **Seguimiento IAM:** revisada la columna Bodycam de `Revision-2026-11-01` contra el
+  código. Está bien salvo 16, 60 y 65, que pasan de Sin empezar a Parcial (lo apunta el
+  backend).
+- **Reparos a los contratos, aceptados por el backend:** el comando `AGORA:` pasa a
+  `AGTOKEN:` + `AGKEY:` con tiempos relativos (el reloj de la W1 se desfasa); la unidad
+  recibe las CA por BT (`CAS:` / `CAS-END:`) y la clave de evidencia (`EVKEY:`), porque
+  no abre sesión; una unidad retirada recibe `403 device_decommissioned`.
+- **Workflow 37 / EVD-004, sello:** `SelloEvidencia.kt`. Cada `.fev` que se sube
+  (manifest, proxy, vídeo, foto y transcripción) lleva `seal`, `seal_sig` y `seal_cert`
+  en la metadata tus, firmados con la clave de dispositivo del Keystore. `principal` y
+  `binding_id` salen de officer.json (fijado al grabar). `captured_at` es el inicio del
+  primer segmento (pre-roll incluido), o la hora de la foto. Sin clave, sin certificado o
+  si la firma falla, se sube sin sello y no se bloquea nada.
+- **Workflows 15, 19, 20, 53 y 56, ciclo de vida:** `CicloDeVida.kt`. Decidido con el
+  backend (P1): las anclas **nunca** entran por BT. La unidad pide ella misma
+  `GET /api/iam/trust-anchors` (tras emparejar, cada 6 h como mucho una vez al día y
+  antes de renovar) e instala las listas de CA de dispositivo y de usuario y la
+  `evidence_key`. `EvidenceKeys` envuelve con la del servidor si la hay; si no, con la
+  compilada.
+  - Emparejamiento y atadura aceptan cualquier CA de la lista.
+  - Renovación con clave nueva cuando faltan 30 días o menos, o si la CA que emitió el
+    certificado ya no emite. Reto `RENOVACION` y `POST /api/iam/certificates/renew`,
+    firmado con la clave vigente sobre `nonce || csr_der`. El par nuevo va en otro
+    alias del Keystore (`aeria.bwc.key.r<ms>`) y el puntero activo se guarda en
+    preferencias. El CSR se guarda para que un reintento devuelva el mismo
+    certificado. La clave vieja se borra al primer recibo con `seal: verified`, o a
+    los 7 días.
+  - `device_decommissioned` al subir: destruye las claves `aeria.bwc.key*` y la
+    carpeta de identidad, y deja de subir; los `.fev` y la clave local
+    `falcon_evidence_v1` se conservan. Una alta nueva por adb levanta la marca.
+    `device_quarantined` (solo al renovar): se anota y se reintenta al día
+    siguiente. Ninguno de los dos suelta el token del agente.
+- **Cuarentena:** la unidad no avisa al agente; lo hace el teléfono, al que le llega
+  el 403 al atar o al pedir el token de Agora (decidido con el backend). La retirada
+  le llega por `UPLOAD_REJECTED`. `api_url` acaba en `/api/` (confirmado).
+- **Agora, token y cifrado (sos-and-proxy.md §2.7):** `AgoraCredenciales.kt` + cambios
+  en `LivestreamService` y `BtServerService`. Comandos `AGTOKEN:<token>:<expires_in_s>` y
+  `AGKEY:<key_id>:<key_hex>:<salt_b64>:<starts_in_s>:<ends_in_s>`, solo de un teléfono
+  acreditado y con el canal v2 cifrado. Responde `AGTOKEN_OK`/`AGKEY_OK` o
+  `..._FAIL:<motivo>`. Los tiempos se cuentan con el reloj monótono, nunca con la hora
+  de la W1.
+  - Cada entrada al canal pone `enableEncryption` (AES_256_GCM2, la clave hex tal cual
+    y la sal descodificada), o lo quita si no hay clave, y entra con el token si lo hay.
+    Sigue con el uid 10000 + hex del BWC.
+  - Token nuevo dentro del canal: `renewToken`, sin salir.
+  - Cuando acaba la clave o llega otra que toca: sale y vuelve a entrar. El SOS se
+    republica solo; un PTT abierto se cierra y se avisa al teléfono.
+  - El token y las claves viven solo en memoria: tras reiniciar, el teléfono los vuelve
+    a mandar al emparejar.
+- Compila en debug y en release. **Nada probado en la W1 ni contra el backend** (el
+  servidor local está apagado hasta la prueba final con aparatos).
+- **Para el teléfono (AN):** tiene que mandar `AGTOKEN:`/`AGKEY:` tras emparejar, tras
+  cada renovación y con cada clave `next` nueva. `CAS:`/`EVKEY:` ya no existen.
+
 ## 2026-10-25 — Cifrado de la evidencia según la Security Feature List (rama `dev_cifrado`)
 
 Encargo de la sesión del backend (aeria-nexus-backend-b5), pedido por el usuario.

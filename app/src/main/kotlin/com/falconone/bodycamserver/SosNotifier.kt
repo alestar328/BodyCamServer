@@ -89,20 +89,21 @@ object SosNotifier {
     private fun enviar(ruta: String, cuerpo: JSONObject, reintentos: Int) {
         val base = UploadConfig.apiUrl()
         if (base.isBlank()) return
-        // Sin token prestado (en release no hay otro): el backend lo rechazaría.
-        if (UploadConfig.token().isBlank()) {
-            Log.w(TAG, "$ruta: sin credencial — no se avisa al backend")
-            return
-        }
         for (intento in 0..reintentos) {
-            if (post(base + ruta, cuerpo)) return
+            // En cada intento: el token puede cambiar o caducar entre ellos.
+            val credencial = UploadConfig.credencialPara(base + ruta)
+            if (credencial == null) {
+                Log.w(TAG, "$ruta: sin credencial para ese destino — no se avisa al backend")
+                return
+            }
+            if (post(base + ruta, cuerpo, credencial)) return
             if (intento < reintentos) Thread.sleep(ESPERA_INICIAL_MILLIS shl intento)
         }
         // Solo la ruta: el cuerpo lleva la placa del oficial.
         Log.w(TAG, "$ruta: el backend no ha contestado")
     }
 
-    private fun post(url: String, cuerpo: JSONObject): Boolean {
+    private fun post(url: String, cuerpo: JSONObject, credencial: SeleccionToken.Credencial): Boolean {
         val conexion = URL(url).openConnection() as HttpURLConnection
         return try {
             conexion.requestMethod = "POST"
@@ -110,7 +111,7 @@ object SosNotifier {
             conexion.readTimeout = TIMEOUT_MILLIS
             conexion.doOutput = true
             conexion.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            conexion.setRequestProperty("Authorization", "Bearer ${UploadConfig.token()}")
+            conexion.setRequestProperty("Authorization", "Bearer ${credencial.token}")
             conexion.outputStream.use { it.write(cuerpo.toString().toByteArray(Charsets.UTF_8)) }
             conexion.responseCode in 200..299
         } catch (e: IOException) {

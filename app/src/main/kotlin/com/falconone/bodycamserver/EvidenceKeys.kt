@@ -57,7 +57,7 @@ object EvidenceKeys {
      * entra solo y el formato no se entera.
      */
     fun recipients(): List<KeyWrapper> =
-        listOfNotNull(DeviceKeyWrapper.takeIf { it.available() }, NexusKeyWrapper.fromApk())
+        listOfNotNull(DeviceKeyWrapper.takeIf { it.available() }, NexusKeyWrapper.vigente())
 
     /** El primero de [recipients] capaz de abrir uno de los envoltorios del fichero. */
     fun unwrap(wraps: List<Pair<String, ByteArray>>): ByteArray? {
@@ -207,6 +207,24 @@ class NexusKeyWrapper private constructor(
             "giRW1AugkrA2rDNkRR/s5/770PuvrxDE/2F7PcMMQlBL/Dl+Tl6/l1zYb51QMvJ89w/eku7TAe7aD4Cx" +
             "9/lOaG0IQKqRd/zeuG0hubLDJC8ND9ARy8a47K9/Vgnl3uhrlE01HU37muzhbOCyMB9dxlZ6fLjTtfKG" +
             "VctsxIyD62iOYlQJ6XJJfbLv4HsxNZTz1iwnB11FXgKnbps/NXAdOPfYz5pyo7wSuQIDAQAB"
+
+        /**
+         * La que dio el servidor en `trust-anchors` (credential-lifecycle.md §2.4)
+         * o, si no ha dado ninguna (servidor viejo, sin red aún), la compilada.
+         */
+        fun vigente(): NexusKeyWrapper? = desdeServidor() ?: fromApk()
+
+        private fun desdeServidor(): NexusKeyWrapper? {
+            val (kid, spki) = CicloDeVida.claveDeEvidencia() ?: return null
+            return try {
+                // Se comprueba que es una pública RSA válida antes de usarla.
+                KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(spki))
+                NexusKeyWrapper(kid, spki)
+            } catch (e: Exception) {
+                Log.e(TAG, "la clave de evidencia del servidor no vale: ${e.message}")
+                null
+            }
+        }
 
         fun fromApk(): NexusKeyWrapper? {
             if (PUBLIC_KEY_B64.isBlank() || KEY_ID.isBlank()) return null

@@ -115,6 +115,11 @@ object LedSignals {
             bateriaBaja() -> if (grabando) HardwareController.LED_ROJO_PARPADEO
                              else HardwareController.LED_ROJO
             grabando -> HardwareController.LED_ROJO_PARPADEO
+            // Directo de supervisión: destello azul corto (ver DirectoSupervision).
+            // Distinto del azul fijo y del amarillo del SOS; grabando manda el rojo.
+            DirectoSupervision.enCurso && !LivestreamService.isStreaming ->
+                if (DirectoSupervision.ledEncendido) HardwareController.LED_AZUL
+                else HardwareController.LED_APAGADO
             LivestreamService.isStreaming -> HardwareController.LED_AMARILLO_PARPADEO
             nivelBateria >= BATERIA_VERDE -> HardwareController.LED_VERDE
             nivelBateria >= BATERIA_AZUL  -> HardwareController.LED_AZUL

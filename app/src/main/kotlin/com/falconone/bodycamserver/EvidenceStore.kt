@@ -97,7 +97,10 @@ object EvidenceStore {
     fun newBufferSegment(startMillis: Long = System.currentTimeMillis()): File =
         File(bufferDir, "%s%013d%s".format(SEGMENT_PREFIX, startMillis, SEGMENT_SUFFIX))
 
-    fun bufferSegments(): List<File> = segmentsIn(bufferDir)
+    /** Los del anillo. Los retenidos están en la misma carpeta, pero no son del anillo. */
+    fun bufferSegments(): List<File> = segmentsIn(bufferDir).filterNot { retenidos.contiene(it.name) }
+
+    private val retenidos = SegmentosRetenidos { File(FalconApp.context.filesDir, "segmentos_retenidos") }
 
     /**
      * Instante de inicio de un segmento, leído de su nombre.
@@ -239,7 +242,8 @@ object EvidenceStore {
      */
     fun guardarOficial(incidentId: String, oficial: Officer) {
         pendienteDeAgente = incidentId.takeIf { oficial == SinAgente }
-        runCatching { File(privateDir(incidentId), OFFICER_NAME).writeText(oficial.toJson().toString(2)) }
+        val json = oficial.toJson().put(EstadoIncidente.CONTROL, 1)
+        runCatching { File(privateDir(incidentId), OFFICER_NAME).writeText(json.toString(2)) }
             .onFailure { Log.e(TAG, "$incidentId: no se pudo guardar el agente: ${it.message}") }
     }
 
@@ -253,6 +257,39 @@ object EvidenceStore {
     // leen (ver [migrar]).
 
     private const val PRIVATE_DIR = "incidents"
+
+    // ── Cierre del incidente (ver EstadoIncidente) ────────────────────────────
+
+    internal fun privadaSinCrear(incidentId: String): File =
+        File(File(FalconApp.context.filesDir, PRIVATE_DIR), incidentId)
+
+    /** Lo que se sabe del incidente. Solo lee: no crea, muda ni cifra nada. */
+    fun hechosDe(incidentId: String): EstadoIncidente.Hechos =
+        EstadoIncidente.leer(File(incidentsDir, incidentId), privadaSinCrear(incidentId))
+
+    /** Por qué [salida] tiene que esperar, o null si puede salir. */
+    fun retencion(
+        incidentId: String,
+        salida: EstadoIncidente.Salida = EstadoIncidente.Salida.EVIDENCIA,
+    ): String? = EstadoIncidente.retencion(hechosDe(incidentId), salida)
+
+    fun marcarCierre(incidentId: String, marca: EstadoIncidente.Marca): Boolean {
+        val ok = EstadoIncidente.marcar(privadaSinCrear(incidentId), marca)
+        val texto = "$incidentId: cierre ${marca.etapa}" + (marca.motivo?.let { " ($it)" } ?: "")
+        when {
+            !ok -> Log.e(TAG, "$texto NO anotado")
+            marca.etapa == EstadoIncidente.Etapa.FALLIDO -> Log.e(TAG, "$texto — se queda en la unidad")
+            else -> Log.d(TAG, texto)
+        }
+        return ok
+    }
+
+    /** Si ya constaba como fallido se queda el primer motivo, que es el que lo explica. */
+    fun cierreFallido(incidentId: String, motivo: String) {
+        val actual = EstadoIncidente.leerMarca(privadaSinCrear(incidentId))
+        if (!EstadoIncidente.puedePasar(actual, EstadoIncidente.Etapa.FALLIDO)) return
+        marcarCierre(incidentId, EstadoIncidente.Marca(EstadoIncidente.Etapa.FALLIDO, motivo = motivo))
+    }
 
     /** Carpeta privada del incidente, en filesDir. Se crea al consultarla. */
     fun privateDir(incidentId: String): File =
@@ -365,6 +402,12 @@ object EvidenceStore {
      * renombrado es el mismo renameTo del traslado, sin coste extra.
      */
     fun adoptIntoIncident(incidentId: String, segment: File): File? {
+        if (!segment.exists()) {
+            // Normal: GrabadorEvidencia borra el segmento que cierra sin muestras y
+            // avisa igual de que está sellado. No falta nada en el incidente.
+            Log.w(TAG, "${segment.name} ya no está: no se mueve a $incidentId")
+            return null
+        }
         val start = startMillisOf(segment)
         var dest = File(incidentDir(incidentId), evidenceName(incidentId, start))
         if (dest.exists()) {
@@ -381,6 +424,12 @@ object EvidenceStore {
             dest
         } else {
             Log.e(TAG, "no se pudo mover ${segment.name} a $incidentId")
+            // Lo primero, protegerlo: el siguiente vaciado del anillo lo borraría.
+            if (!retenidos.retener(segment.name, incidentId)) {
+                Log.e(TAG, "${segment.name}: retenido solo en memoria, hasta que se reinicie la app")
+            }
+            // Falta un trozo: lo que quede no puede pasar por el vídeo entero.
+            cierreFallido(incidentId, "no se pudo mover ${segment.name}")
             null
         }
     }
@@ -397,7 +446,7 @@ object EvidenceStore {
         stoppedMillis: Long,
         sealed: EvidenceCrypto.Sealed? = null,
         proxy: IncidentProxy.Result? = null,
-    ) {
+    ): Boolean {
         val segments = incidentSegments(incidentId)
         val origin = segments.firstOrNull()?.let { startMillisOf(it) } ?: triggerMillis
 
@@ -465,8 +514,9 @@ object EvidenceStore {
             }
         }
 
-        saveManifest(incidentId, manifest)
-        Log.d(TAG, "manifest escrito para $incidentId (${segments.size} segmentos)")
+        val escrito = saveManifest(incidentId, manifest)
+        if (escrito) Log.d(TAG, "manifest escrito para $incidentId (${segments.size} segmentos)")
+        return escrito
     }
 
     /**

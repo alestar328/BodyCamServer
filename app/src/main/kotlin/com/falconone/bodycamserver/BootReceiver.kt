@@ -16,6 +16,8 @@ class BootReceiver : BroadcastReceiver() {
             // Un corte de red o un apagado deja subidas a medias. Aquí es donde se
             // retoman: UploadSessions recuerda el offset, esto vuelve a intentarlo.
             UploadService.resumePending(context)
+            // Los cierres que el apagado dejó a medias.
+            CierreIncidente.reanudar(context)
             // Y las transcripciones que el apagado cortó (solo las marcadas pendientes).
             Transcriber.resumePending(context)
             // Copia cifrada de los ficheros del modelo anterior (sin borrarlos).

@@ -152,4 +152,10 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.8.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    // Solo para los tests en el PC (app/src/test), nunca en el APK. Robolectric
+    // ejecuta el UploadService y el ChunkedUploader reales contra un servidor en
+    // 127.0.0.1: un emulador x86 no sirve, porque el APK solo lleva librerías ARM.
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.11.1")
 }

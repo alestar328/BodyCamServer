@@ -7,6 +7,7 @@ import io.agora.rtc2.Constants
 import io.agora.rtc2.IRtcEngineEventHandler
 import io.agora.rtc2.RtcEngine
 import io.agora.rtc2.RtcEngineConfig
+import io.agora.rtc2.internal.EncryptionConfig
 import io.agora.rtc2.video.CameraCapturerConfiguration
 import io.agora.rtc2.video.VideoEncoderConfiguration
 import io.agora.rtc2.video.VideoEncoderConfiguration.VideoDimensions
@@ -106,6 +107,13 @@ object LivestreamService {
 
     @Volatile private var engine: RtcEngine? = null
 
+    /** El motor, para la segunda conexión del directo de supervisión ([DirectoSupervision]). */
+    fun motor(): RtcEngine? = engine
+
+    /** `key_id` con el que se entró la última vez; null = en claro. */
+    @Volatile private var claveAplicada: String? = null
+    private var cambioProgramado: java.util.concurrent.ScheduledFuture<*>? = null
+
     /** Contexto de aplicación, para poder rearmar el servicio al cerrar el stream. */
     private var appContext: Context? = null
 
@@ -190,6 +198,14 @@ object LivestreamService {
             override fun onError(err: Int) {
                 Log.e(TAG, "Agora error code: $err")
             }
+            override fun onTokenPrivilegeWillExpire(token: String?) {
+                // La unidad no pide tokens: se los manda el teléfono cada 12 h.
+                Log.w(TAG, "El token de Agora caduca en 30 s y el teléfono no ha mandado otro")
+            }
+            override fun onEncryptionError(errorType: Int) {
+                // Clave distinta de la del resto del canal: no se oye a nadie.
+                Log.e(TAG, "Error de cifrado del canal: $errorType (clave ${claveAplicada ?: "ninguna"})")
+            }
             /**
              * Único juez de si el PTT está transmitiendo de verdad. Medido en la
              * unidad el 2026-09-08: con el micro ocupado, Agora entra en el canal
@@ -253,9 +269,7 @@ object LivestreamService {
             // Sin auricular previsto: la voz de fuera sale por el altavoz de la W1.
             eng.setDefaultAudioRoutetoSpeakerphone(true)
             engine = eng
-            val resultado = eng.joinChannel(
-                null, AGORA_CHANNEL, BodycamIdentity.uidAgora(context), opcionesDeEscucha()
-            )
+            val resultado = entrar(eng, context.applicationContext)
             Log.d(TAG, "Entrando al canal a escuchar: $resultado")
             if (resultado < 0) reintentos.schedule(::reentrar, REINTENTO_CANAL_SEGUNDOS, TimeUnit.SECONDS)
         } catch (e: Exception) {
@@ -304,9 +318,80 @@ object LivestreamService {
         val eng = engine ?: return
         val ctx = appContext ?: return
         eng.leaveChannel()
-        val resultado = eng.joinChannel(null, AGORA_CHANNEL, BodycamIdentity.uidAgora(ctx), opcionesDeEscucha())
+        val resultado = entrar(eng, ctx)
         Log.d(TAG, "Reentrando al canal: $resultado")
         if (resultado < 0) reintentos.schedule(::reentrar, REINTENTO_CANAL_SEGUNDOS, TimeUnit.SECONDS)
+    }
+
+    /**
+     * Entra al canal con el token y la clave que haya pasado el teléfono
+     * (sos-and-proxy.md §2.7). `enableEncryption` solo vale antes de entrar, por
+     * eso se pone aquí cada vez. Sin clave, en claro; sin token, sin token.
+     */
+    private fun entrar(eng: RtcEngine, ctx: Context): Int {
+        val clave = AgoraCredenciales.claveVigente()
+        if (clave != null) {
+            val config = EncryptionConfig().apply {
+                encryptionMode = EncryptionConfig.EncryptionMode.AES_256_GCM2
+                encryptionKey = clave.keyHex
+                System.arraycopy(clave.salt, 0, encryptionKdfSalt, 0, encryptionKdfSalt.size)
+            }
+            val r = eng.enableEncryption(true, config)
+            if (r < 0) Log.e(TAG, "enableEncryption falló: $r")
+        } else {
+            eng.enableEncryption(false, EncryptionConfig())
+        }
+        claveAplicada = clave?.keyId
+        programarCambioDeClave()
+        Log.i(TAG, "Al canal ${if (clave != null) "cifrado (${clave.keyId})" else "en claro"}, " +
+            if (AgoraCredenciales.token() != null) "con token" else "sin token")
+        return eng.joinChannel(AgoraCredenciales.token(), AGORA_CHANNEL, BodycamIdentity.uidAgora(ctx), opcionesDeEscucha())
+    }
+
+    /** Despierta cuando acaba la clave actual o empieza otra. */
+    @Synchronized
+    private fun programarCambioDeClave() {
+        cambioProgramado?.cancel(false)
+        val ms = AgoraCredenciales.msHastaElProximoCambio() ?: return
+        cambioProgramado = reintentos.schedule(::revisarClave, ms + 500, TimeUnit.MILLISECONDS)
+    }
+
+    /**
+     * El teléfono ha mandado un `AGKEY:`, o ha llegado la hora de cambiar. Si la
+     * clave que toca no es con la que se entró: salir, ponerla y volver a entrar.
+     * Un SOS en curso se corta unos segundos y vuelve solo (onJoinChannelSuccess);
+     * un PTT abierto se cierra y se avisa, como cuando se pierde el canal.
+     */
+    fun revisarClave() {
+        reintentos.execute {
+            val eng = engine ?: return@execute
+            val toca = AgoraCredenciales.claveVigente()?.keyId
+            if (toca == claveAplicada) {
+                programarCambioDeClave()
+                return@execute
+            }
+            Log.i(TAG, "Cambio de clave del canal: ${claveAplicada ?: "claro"} → ${toca ?: "claro"}")
+            if (_micEnabled) {
+                val motivo = "Cambio de clave del canal — vuelve a pulsar el PTT"
+                lastPttError = motivo
+                cerrarMicro()
+                onPttDropped?.invoke(motivo)
+            }
+            reentrar()
+        }
+    }
+
+    /** Token nuevo del teléfono: dentro del canal, `renewToken` sin salir. */
+    fun renovarToken() {
+        reintentos.execute {
+            val eng = engine ?: return@execute
+            val token = AgoraCredenciales.token() ?: return@execute
+            if (enCanal) {
+                val r = eng.renewToken(token)
+                Log.i(TAG, "Token de Agora renovado: $r")
+            }
+            // Fuera del canal no hace falta nada: el siguiente reintento ya lo lleva.
+        }
     }
 
     /**
@@ -334,6 +419,10 @@ object LivestreamService {
         // Aquí pasan el botón SOS, STREAM_START del móvil y los dos paneles. El micro
         // del SOS se abre cuando el tono acaba, así que el pitido no viaja al directo
         // salvo que el agente ya tuviera el PTT abierto (aceptado el 2026-09-29).
+        // El SOS se lleva la cámara: el directo de supervisión acaba antes con
+        // LIVE_ENDED:<id>:sos, y lo que sigue es el SOS de siempre (live-view.md §5).
+        DirectoSupervision.cortarPorSos()
+
         micAntesDelSos = _micEnabled
         tonoSosAcabaEn = System.currentTimeMillis() + TonoSos.sonar(context)
 

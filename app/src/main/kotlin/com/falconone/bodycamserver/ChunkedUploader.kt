@@ -71,6 +71,8 @@ object ChunkedUploader {
     private const val TUS_VERSION = "1.0.0"
     private const val OFFSET_CONTENT_TYPE = "application/offset+octet-stream"
 
+    private const val SIN_CREDENCIAL = "sin credencial"
+
     /** 401/403 sin `code`: credencial rechazada, motivo desconocido. */
     const val REJECTION_UNKNOWN = "unauthorized"
 
@@ -79,6 +81,23 @@ object ChunkedUploader {
 
     /** `peripheral_revoked` / `peripheral_not_enrolled`: el 403 es de la unidad. */
     private const val REJECTION_PERIPHERAL = "peripheral_"
+
+    /** `device_decommissioned` / `device_quarantined`: también de la unidad (credential-lifecycle.md §1.5). */
+    private const val REJECTION_DEVICE = "device_"
+
+    const val REJECTION_DECOMMISSIONED = "device_decommissioned"
+
+    /**
+     * Recibo `status: key_rejected`: subido entero pero no guardado, por ir cifrado
+     * para una clave `srv:dev-*`. Va en [Outcome.rejection] como los rechazos de
+     * credencial, para que llegue al teléfono (UPLOAD_REJECTED) y quede en el recibo,
+     * pero NO invalida el token. Lo que se rechazó así no vuelve a la cola:
+     * reintentarlo daría el mismo resultado (ver [rechazadoPorClave]).
+     */
+    const val REJECTION_KEY = "key_rejected"
+
+    /** Si un rechazo guardado es de clave y no hay que reintentar esa pieza tal cual. */
+    fun rechazadoPorClave(rechazo: String?): Boolean = rechazo == REJECTION_KEY
 
     /**
      * Resultado de un intento completo de subida.
@@ -141,17 +160,36 @@ object ChunkedUploader {
         fingerprint: String,
         metadata: Map<String, String>,
         cancelado: () -> Boolean = { false },
+        /** Motivo para esperar antes del siguiente bloque (SOS, PTT, directo), o null. */
+        enPausa: () -> String? = { null },
+        /** La pausa empieza (con su motivo) o se acaba (null). */
+        onPausa: (String?) -> Unit = {},
+        /** Un intento ha fallado y se va a reintentar; el texto del error. */
+        onFallo: (String?) -> Unit = {},
         onProgress: (sent: Long, total: Long) -> Unit = { _, _ -> },
     ): Outcome {
         if (!file.isFile) return Outcome(false, null, null, 0, "no existe ${file.name}")
+        // Retirada: ni claves ni permiso. La evidencia se queda para un técnico.
+        if (CicloDeVida.retirada()) {
+            return Outcome(false, null, null, 0, "cámara retirada", REJECTION_DECOMMISSIONED)
+        }
         if (!UploadConfig.enabled()) return Outcome(false, null, null, 0, "subida no configurada")
-        // En release no hay token de upload.conf (COM-004): sin el prestado por el
-        // teléfono no hay con qué, y mandar "Bearer " vacío solo daría otro 401.
-        if (UploadConfig.token().isBlank()) return Outcome(false, null, null, 0, "sin credencial")
+        // Se fija para toda la subida: upload.conf se relee en cada acceso, y el
+        // origen que se comprueba tiene que ser el mismo de principio a fin.
+        val base = UploadConfig.baseUrl()
+        if (UploadConfig.credencialPara(base) == null) return Outcome(false, null, null, 0, SIN_CREDENCIAL)
 
         val total = file.length()
         val chunk = UploadConfig.chunkBytes()
         var url = UploadSessions.urlFor(fingerprint, total)
+        // upload-protocol.md §3.1: una sesión sin terminar de otro origen se descarta
+        // y se abre otra en base_url. Al terminar la subida se olvida, así que aquí no
+        // queda la de algo ya entregado.
+        if (url != null && !SeleccionToken.mismoOrigen(base, url)) {
+            Log.w(TAG, "${file.name}: la sesión guardada es de otro origen — se abre otra")
+            UploadSessions.forget(fingerprint)
+            url = null
+        }
         // null = no sabemos por dónde va el servidor y hay que preguntárselo.
         // Se invalida ante cualquier fallo, que es cuando deja de ser fiable.
         var offset: Long? = null
@@ -170,11 +208,25 @@ object ChunkedUploader {
                 Log.w(TAG, "${file.name}: cancelado — se corta con $sent de $total bytes enviados")
                 return Outcome(false, null, url, sent, "cancelado")
             }
-            val token = UploadConfig.token()
+            // Pausa entre bloques, como la cancelación: lo subido se queda y la sesión
+            // sigue viva. No cuenta como fallo ni caduca: se espera lo que haga falta.
+            val motivoPausa = enPausa()
+            if (motivoPausa != null) {
+                Log.i(TAG, "${file.name}: en pausa ($motivoPausa) con $sent de $total bytes enviados")
+                onPausa(motivoPausa)
+                esperarPausa(enPausa, cancelado)
+                if (cancelado()) continue
+                Log.i(TAG, "${file.name}: sigue tras la pausa")
+                onPausa(null)
+            }
+            // Una sola credencial para todas las peticiones del intento, que es también
+            // la que se retira si el servidor la rechaza. Si ha caducado, se para aquí.
+            val credencial = UploadConfig.credencialPara(base)
+                ?: return Outcome(false, null, url, sent, SIN_CREDENCIAL)
+            val destino = Destino(base, credencial)
             try {
                 if (url == null) {
-                    url = create(total, metadata)
-                        ?: throw UploadException("el servidor no devolvió Location")
+                    url = create(destino, total, metadata)
                     UploadSessions.remember(fingerprint, url, total)
                     offset = 0L
                     Log.d(TAG, "sesión abierta: $url")
@@ -186,7 +238,7 @@ object ChunkedUploader {
                 // única verdad. Mientras los PATCH van respondiendo, el offset que
                 // devuelven ya es esa verdad y preguntar otra vez sobra —serían
                 // cientos de viajes de más en un incidente de 2 GB.
-                val at = offset ?: head(url).also { offset = it }
+                val at = offset ?: head(destino, url).also { offset = it }
                 if (at < 0) {
                     Log.w(TAG, "la sesión ya no existe en el servidor — se abre otra")
                     UploadSessions.forget(fingerprint)
@@ -198,15 +250,33 @@ object ChunkedUploader {
                 }
 
                 if (at >= total) {
-                    val (verified, receipt) = verify(url)
+                    val (verified, receipt) = verify(destino, url)
                     UploadSessions.forget(fingerprint)
                     Log.d(TAG, "${file.name} entregado — verificación: ${describe(verified)}" +
                         (receipt?.let { ", recibo ${it.optString("status")}" } ?: ", sin recibo"))
+                    // Un sello verificado prueba que la clave renovada ya sirve: la
+                    // anterior sobra (credential-lifecycle.md §1.3).
+                    // key_rejected: el servidor recibió el fichero entero, pero NO lo
+                    // guarda porque va cifrado para una clave de pruebas (srv:dev-*,
+                    // receipt-schema.md §5). No es una entrega. Tampoco es la credencial,
+                    // así que el token no se toca. Lo que hay que hacer es volver a cifrar
+                    // con la clave real, no reintentar lo mismo.
+                    if (receipt?.optString("status") == REJECTION_KEY) {
+                        Log.e(TAG, "${file.name}: el servidor no lo guarda — cifrado para una clave de pruebas (key_rejected)")
+                        return Outcome(false, verified, url, sent, "clave de pruebas rechazada", REJECTION_KEY, receipt)
+                    }
+                    if (receipt?.optString("seal") == "verified") BodycamIdentity.soltarAnterior(soloSiVencida = false)
                     return Outcome(true, verified, url, sent, receipt = receipt)
                 }
 
+                // Otra vez, justo antes de mandar datos: abrir la sesión o preguntar el
+                // offset puede haber tardado.
+                if (cancelado()) {
+                    Log.w(TAG, "${file.name}: cancelado antes de enviar el bloque")
+                    return Outcome(false, null, url, sent, "cancelado")
+                }
                 val end = minOf(at + chunk, total)
-                offset = patch(url, file, at, end - at)
+                offset = patch(destino, url, file, at, end - at)
                 sent += end - at
                 failures = 0
                 UploadSessions.touch(fingerprint)
@@ -218,6 +288,10 @@ object ChunkedUploader {
                 offset = e.serverOffset.takeIf { it >= 0 }
                 failures++
                 Log.w(TAG, "conflicto de offset, el servidor va por ${e.serverOffset}")
+            } catch (e: OtroOrigen) {
+                // Ni se guarda la URL, ni cuenta como entrega, ni se suelta el token.
+                Log.e(TAG, "${file.name}: ${e.message} — no se le envía nada")
+                return Outcome(false, null, null, sent, e.message)
             } catch (e: Exception) {
                 val rechazo = (e as? UploadException)?.rejection
                 if (rechazo != null) {
@@ -232,9 +306,12 @@ object ChunkedUploader {
                     // que no está dada de alta o está revocada, no la sesión
                     // (contrato del 2026-10-16).
                     if (rechazo != REJECTION_UNKNOWN && rechazo != REJECTION_SCOPE &&
-                        !rechazo.startsWith(REJECTION_PERIPHERAL)) {
-                        UploadConfig.rechazar(token, rechazo)
+                        !rechazo.startsWith(REJECTION_PERIPHERAL) && !rechazo.startsWith(REJECTION_DEVICE)) {
+                        UploadConfig.rechazar(credencial.token, rechazo)
                     }
+                    // Retirada de verdad (no un peripheral_revoked, que se levanta):
+                    // se destruyen las claves y se conservan los .fev (§4).
+                    if (rechazo == REJECTION_DECOMMISSIONED) CicloDeVida.retirar(FalconApp.context)
                     return Outcome(false, null, url, sent, e.message, rechazo)
                 }
                 offset = null
@@ -243,6 +320,7 @@ object ChunkedUploader {
                 if (failures >= MAX_CONSECUTIVE_FAILURES) {
                     return Outcome(false, null, url, sent, e.message)
                 }
+                onFallo(e.message ?: e.javaClass.simpleName)
                 sleep(failures, cancelado)
             }
         }
@@ -252,9 +330,8 @@ object ChunkedUploader {
     // ── Las cuatro operaciones ────────────────────────────────────────────────
 
     /** POST base/ → 201 con la URL de la sesión en `Location`. */
-    private fun create(length: Long, metadata: Map<String, String>): String? {
-        val base = UploadConfig.baseUrl()
-        val conn = open(URL(base), "POST").apply {
+    private fun create(destino: Destino, length: Long, metadata: Map<String, String>): String {
+        val conn = open(destino, destino.base, "POST").apply {
             setRequestProperty("Upload-Length", length.toString())
             setRequestProperty("Upload-Metadata", encodeMetadata(metadata))
             setFixedLengthStreamingMode(0)
@@ -271,15 +348,17 @@ object ChunkedUploader {
                 ?: throw UploadException("create sin cabecera Location")
             // Location puede ser relativa —el spec lo permite y el stub la manda
             // así—, y resolverla a mano contra la base es donde se cuelan los bugs.
-            URL(URL(base), location).toString()
+            val sesion = URL(URL(destino.base), location).toString()
+            if (!SeleccionToken.mismoOrigen(destino.base, sesion)) throw OtroOrigen("Location de otro origen")
+            sesion
         } finally {
             conn.disconnect()
         }
     }
 
     /** HEAD sesión → offset del servidor, o -1 si la sesión ya no existe. */
-    private fun head(url: String): Long {
-        val conn = open(URL(url), "HEAD")
+    private fun head(destino: Destino, url: String): Long {
+        val conn = open(destino, url, "HEAD")
         return try {
             when (val code = conn.responseCode) {
                 200, 204 -> conn.getHeaderField("Upload-Offset")?.toLongOrNull()
@@ -302,11 +381,11 @@ object ChunkedUploader {
      * de paso, los proxies que filtran verbos poco comunes — el stub lo acepta
      * igual, así que el camino alternativo también se puede probar.
      */
-    private fun patch(url: String, file: File, offset: Long, length: Long): Long {
+    private fun patch(destino: Destino, url: String, file: File, offset: Long, length: Long): Long {
         val conn = try {
-            open(URL(url), "PATCH")
+            open(destino, url, "PATCH")
         } catch (_: ProtocolException) {
-            open(URL(url), "POST").apply {
+            open(destino, url, "POST").apply {
                 setRequestProperty("X-HTTP-Method-Override", "PATCH")
             }
         }.apply {
@@ -359,8 +438,10 @@ object ChunkedUploader {
      * implementa: un backend que solo hable tus estándar sigue funcionando, solo
      * que sin confirmación de integridad.
      */
-    private fun verify(url: String): Pair<Boolean?, JSONObject?> {
-        val conn = open(URL("$url/status"), "GET")
+    private fun verify(destino: Destino, url: String): Pair<Boolean?, JSONObject?> {
+        // Fuera del try: no contestar a /status sí cuenta como entregado, pero que
+        // sea de otro origen no. Tiene que cortar la subida.
+        val conn = open(destino, "$url/status", "GET")
         return try {
             if (conn.responseCode != 200) {
                 Log.w(TAG, "el servidor no implementa /status (${conn.responseCode})")
@@ -379,16 +460,27 @@ object ChunkedUploader {
 
     // ── Internos ──────────────────────────────────────────────────────────────
 
-    private fun open(url: URL, method: String): HttpURLConnection =
-        (url.openConnection() as HttpURLConnection).apply {
+    /** A dónde y con qué se habla en un intento. */
+    private class Destino(val base: String, val credencial: SeleccionToken.Credencial)
+
+    /** La URL no es del origen de `base_url` (upload-protocol.md §3.1). */
+    private class OtroOrigen(message: String) : Exception(message)
+
+    /** El único sitio que pone el token: comprueba el destino antes de conectar. */
+    private fun open(destino: Destino, url: String, method: String): HttpURLConnection {
+        if (!SeleccionToken.mismoOrigen(destino.base, url) ||
+            !SeleccionToken.vale(destino.credencial, url, BuildConfig.DEBUG)
+        ) throw OtroOrigen("$method a otro origen")
+        return (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             useCaches = false
             instanceFollowRedirects = false
             connectTimeout = CONNECT_TIMEOUT
             readTimeout = READ_TIMEOUT
             setRequestProperty("Tus-Resumable", TUS_VERSION)
-            setRequestProperty("Authorization", "Bearer ${UploadConfig.token()}")
+            setRequestProperty("Authorization", "Bearer ${destino.credencial.token}")
         }
+    }
 
     /** `Upload-Metadata: clave <valor en base64>, clave <valor en base64>` */
     private fun encodeMetadata(metadata: Map<String, String>): String =
@@ -425,6 +517,15 @@ object ChunkedUploader {
      * 30 s en surtir efecto, y desde el teléfono eso se ve como que el botón no
      * hace nada.
      */
+    /** Espera mientras dure la pausa, mirando la cancelación cada medio segundo. */
+    private fun esperarPausa(enPausa: () -> String?, cancelado: () -> Boolean) {
+        try {
+            while (enPausa() != null && !cancelado()) Thread.sleep(500)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+    }
+
     private fun sleep(failures: Int, cancelado: () -> Boolean = { false }) {
         val wait = BACKOFF_MILLIS[minOf(failures - 1, BACKOFF_MILLIS.lastIndex).coerceAtLeast(0)]
         val rodaja = 500L

@@ -125,7 +125,7 @@ Java_com_falconone_bodycamserver_WhisperNative_nativeProgress(JNIEnv *, jclass) 
 
 /**
  * Detecta el idioma con los primeros 30 s de [pcm] (lo que mira Whisper).
- * Devuelve {id, probabilidad} o null. Se hace aparte, y no con language="auto"
+ * Devuelve la probabilidad de cada idioma, por id, o null. Se hace aparte, y no con language="auto"
  * dentro de whisper_full, porque así se obtiene la probabilidad que pide el
  * contrato y el idioma queda fijo para todos los trozos del mismo vídeo.
  */
@@ -145,9 +145,11 @@ Java_com_falconone_bodycamserver_WhisperNative_nativeDetectLanguage(
     const int id = whisper_lang_auto_detect(as_ctx(ctx), 0, threads, probs.data());
     if (id < 0) return nullptr;
 
-    jfloatArray out = env->NewFloatArray(2);
-    const float vals[2] = { static_cast<float>(id), probs[id] };
-    env->SetFloatArrayRegion(out, 0, 2, vals);
+    // Todas, no solo la mejor: Kotlin combina las de varios tramos (IdiomaPorVoz).
+    const jsize total = static_cast<jsize>(probs.size());
+    jfloatArray out = env->NewFloatArray(total);
+    if (out == nullptr) return nullptr;
+    env->SetFloatArrayRegion(out, 0, total, probs.data());
     return out;
 }
 
@@ -177,6 +179,11 @@ Java_com_falconone_bodycamserver_WhisperNative_nativeTranscribe(
     p.detect_language  = false;
     p.translate        = false;
     p.no_context       = true;
+    // no_context solo borra el contexto al empezar cada llamada. Dentro de ella, cada
+    // parte de unos 30 s recibe el texto de la anterior: en INC_000052 (30-nov-2026)
+    // una frase inventada en el silencio siguió repitiéndose sobre la voz y se perdió
+    // un párrafo entero. Con 0 no se pasa nada. Puede seguir inventando en silencios.
+    p.n_max_text_ctx   = 0;
     p.suppress_nst     = true;   // sin "[música]", "(risas)"… que no son habla
     p.print_progress   = false;
     p.print_realtime   = false;

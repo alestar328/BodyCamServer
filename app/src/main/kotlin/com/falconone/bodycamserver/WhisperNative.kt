@@ -33,7 +33,7 @@ object WhisperNative {
     @JvmStatic external fun nativeSystemInfo(): String
     @JvmStatic external fun nativeSetAbort(abort: Boolean)
     @JvmStatic external fun nativeProgress(): Int
-    /** {id, probabilidad} con los primeros 30 s, o null. */
+    /** La probabilidad de cada idioma, por id, con los primeros 30 s de [pcm], o null. */
     @JvmStatic external fun nativeDetectLanguage(ctx: Long, pcm: FloatArray, threads: Int): FloatArray?
     @JvmStatic external fun nativeLangStr(id: Int): String?
     /** 0 si fue bien. */

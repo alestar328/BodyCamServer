@@ -48,7 +48,11 @@ private const val TAG = "BodycamIdentity"
 object BodycamIdentity {
 
     private const val PROVEEDOR = "AndroidKeyStore"
-    private const val ALIAS = "aeria.bwc.key"
+    /** Alias del primer par. Tras una renovación la clave vive en otro (ver [alias]). */
+    private const val ALIAS_INICIAL = "aeria.bwc.key"
+    private const val CLAVE_ALIAS_ACTIVO = "alias_activo"
+    private const val CLAVE_ALIAS_ANTERIOR = "alias_anterior"
+    private const val CLAVE_ANTERIOR_VALE_HASTA = "alias_anterior_vale_hasta"
     private const val CURVA = "secp256r1"
     private const val PREFS = "aeria_bwc_identity"
     private const val CLAVE_BWC_ID = "bwc_id"
@@ -66,7 +70,17 @@ object BodycamIdentity {
     private val keystore: KeyStore
         get() = KeyStore.getInstance(PROVEEDOR).apply { load(null) }
 
-    fun existe(): Boolean = runCatching { keystore.containsAlias(ALIAS) }.getOrDefault(false)
+    /**
+     * Alias de la clave con la que la cámara firma hoy. Una clave del Keystore no
+     * se puede copiar ni renombrar, así que renovar (credential-lifecycle.md §1)
+     * genera el par nuevo con otro alias y cambia este puntero al terminar.
+     */
+    private val alias: String
+        get() = prefs().getString(CLAVE_ALIAS_ACTIVO, null) ?: ALIAS_INICIAL
+
+    private fun prefs() = FalconApp.context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun existe(): Boolean = runCatching { keystore.containsAlias(alias) }.getOrDefault(false)
 
     // Ya derivado del serial en este proceso: no hace falta volver a leerlo.
     @Volatile private var bwcDelSerial: String? = null
@@ -181,9 +195,9 @@ object BodycamIdentity {
             }
     }
 
-    private fun generar(reto: ByteArray?) {
+    private fun generar(reto: ByteArray?, destino: String = alias) {
         val spec = KeyGenParameterSpec.Builder(
-            ALIAS,
+            destino,
             KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
         )
             .setAlgorithmParameterSpec(ECGenParameterSpec(CURVA))
@@ -198,7 +212,7 @@ object BodycamIdentity {
 
     /** Peticion de certificado a nombre de esta camara. */
     fun crearCsr(context: Context, tenant: String = "QPD"): String {
-        val publica = keystore.getCertificate(ALIAS)?.publicKey ?: error("No hay clave de la bodycam")
+        val publica = keystore.getCertificate(alias)?.publicKey ?: error("No hay clave de la bodycam")
         val privada = manejadorDeClavePrivada() ?: error("No hay clave de la bodycam")
         val der = Pkcs10.crear(
             sujeto = SujetoCsr(commonName = bwcId(context), organizationalUnit = tenant),
@@ -223,44 +237,61 @@ object BodycamIdentity {
         val cadena = leerPem(pemDeLaCadena)
         require(cadena.isNotEmpty()) { "No se encontro ningun certificado en el PEM" }
         val hoja = cadena.first()
-        val publica = keystore.getCertificate(ALIAS)?.publicKey ?: error("No hay clave de la bodycam")
+        val publica = keystore.getCertificate(alias)?.publicKey ?: error("No hay clave de la bodycam")
         require(hoja.publicKey.encoded.contentEquals(publica.encoded)) {
             "El certificado no corresponde a la clave de esta bodycam"
         }
         val privada = manejadorDeClavePrivada() ?: error("No hay clave de la bodycam")
-        keystore.setKeyEntry(ALIAS, privada, null, cadena.toTypedArray())
+        keystore.setKeyEntry(alias, privada, null, cadena.toTypedArray())
+        CicloDeVida.olvidarRetirada(FalconApp.context)
         Log.i(TAG, "certificado de la bodycam instalado: ${hoja.subjectX500Principal}")
         return hoja
     }
 
     /** Certificado emitido, o null si la camara aun no esta dada de alta. */
-    fun certificado(): X509Certificate? = keystore.getCertificate(ALIAS) as? X509Certificate
+    fun certificado(): X509Certificate? = keystore.getCertificate(alias) as? X509Certificate
 
     /**
-     * Ancla con la que la camara valida al telefono que se conecta.
+     * CA de dispositivo con las que la cámara valida al teléfono que se conecta.
      *
-     * En el modelo real la reparte el backend con el resto de la politica
-     * (workflow 65). Aqui es un fichero que se instala en el alta, y por eso vive
-     * junto al CSR: sin ancla, la camara no puede comprobar a nadie y lo dice en
-     * vez de aceptar a cualquiera.
+     * Es una lista: tras rotar una CA (credential-lifecycle.md §2.3) la vieja sigue
+     * siendo de confianza hasta que caduque lo que firmó, y vale cualquiera. Entran
+     * en el alta (adb) y después solo desde `GET /api/iam/trust-anchors` por HTTPS
+     * ([CicloDeVida]); nunca por Bluetooth, para que un teléfono no pueda colar
+     * una CA propia. Sin ninguna, la cámara no acredita a nadie y lo dice.
      */
-    fun anclaDeConfianza(context: Context): X509Certificate? {
-        val fichero = File(context.filesDir, CARPETA).resolve(FICHERO_ANCLA)
-        if (!fichero.isFile) return null
-        return runCatching { leerPem(fichero.readText()).firstOrNull() }.getOrNull()
-    }
+    fun anclasDeConfianza(context: Context): List<X509Certificate> = leerFichero(context, FICHERO_ANCLA)
 
     /**
-     * Ancla con la que la camara valida al AGENTE que la ata a su nombre
+     * CA de usuario con las que la cámara valida al AGENTE que la ata a su nombre
      * (workflow 33). Es otra distinta de la de dispositivos, y no por descuido: el
      * documento separa "User Identity CA" de "Device Identity CA" y pide perfiles
      * y politicas propios para cada una. Con una sola, revocar un agente y revocar
      * un terminal serian la misma operacion.
      */
-    fun anclaDeUsuario(context: Context): X509Certificate? {
-        val fichero = File(context.filesDir, CARPETA).resolve(FICHERO_ANCLA_USUARIO)
-        if (!fichero.isFile) return null
-        return runCatching { leerPem(fichero.readText()).firstOrNull() }.getOrNull()
+    fun anclasDeUsuario(context: Context): List<X509Certificate> = leerFichero(context, FICHERO_ANCLA_USUARIO)
+
+    private fun leerFichero(context: Context, nombre: String): List<X509Certificate> {
+        val fichero = File(context.filesDir, CARPETA).resolve(nombre)
+        if (!fichero.isFile) return emptyList()
+        return runCatching { leerPem(fichero.readText()) }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Sustituye la lista de CA de un tipo por [pems]. Solo con lo que ha llegado
+     * del backend por HTTPS. Una lista vacía o ilegible no borra la que había: una
+     * cámara sin anclas dejaría de reconocer a todos los teléfonos.
+     */
+    fun sustituirAnclas(context: Context, deUsuario: Boolean, pems: List<String>): Boolean {
+        val certs = pems.flatMap { runCatching { leerPem(it) }.getOrDefault(emptyList()) }
+        if (certs.isEmpty()) return false
+        val texto = certs.joinToString("") { aPem(it.encoded) }
+        val fichero = File(context.filesDir, CARPETA).apply { mkdirs() }
+            .resolve(if (deUsuario) FICHERO_ANCLA_USUARIO else FICHERO_ANCLA)
+        if (fichero.isFile && fichero.readText() == texto) return false
+        fichero.writeText(texto)
+        Log.i(TAG, "anclas de ${if (deUsuario) "usuario" else "dispositivo"}: ${certs.size}")
+        return true
     }
 
     fun instalarAnclaDeUsuario(context: Context, pem: String): X509Certificate {
@@ -291,7 +322,119 @@ object BodycamIdentity {
         }
     }
 
-    private fun manejadorDeClavePrivada(): PrivateKey? = keystore.getKey(ALIAS, null) as? PrivateKey
+    private fun manejadorDeClavePrivada(): PrivateKey? = keystore.getKey(alias, null) as? PrivateKey
+
+    // ── Renovación (credential-lifecycle.md §1) ─────────────────────────────
+
+    /** Alias nuevo para el par de una renovación. */
+    fun aliasDeRenovacion(): String = "$ALIAS_INICIAL.r" + System.currentTimeMillis()
+
+    fun existeAlias(otro: String): Boolean = runCatching { keystore.containsAlias(otro) }.getOrDefault(false)
+
+    /** Genera el par nuevo de una renovación, sin tocar el activo. */
+    fun generarParDeRenovacion(destino: String) {
+        if (existeAlias(destino)) return
+        generar(null, destino)
+    }
+
+    /**
+     * CSR en DER con el mismo sujeto que el certificado vigente (CN = BWC, OU =
+     * tenant), firmado por la clave de [destino].
+     */
+    fun csrDeRenovacion(destino: String): ByteArray {
+        val vigente = certificado() ?: error("Sin certificado que renovar")
+        val publica = keystore.getCertificate(destino)?.publicKey ?: error("No hay par nuevo")
+        val privada = keystore.getKey(destino, null) as? PrivateKey ?: error("No hay par nuevo")
+        val dn = vigente.subjectX500Principal.getName(X500Principal.RFC2253).split(',').map { it.trim() }
+        fun campo(nombre: String) =
+            dn.firstOrNull { it.startsWith("$nombre=", ignoreCase = true) }?.substringAfter('=')
+        return Pkcs10.crear(
+            sujeto = SujetoCsr(
+                commonName = campo("CN") ?: error("Certificado sin CN"),
+                organizationalUnit = campo("OU") ?: "QPD",
+            ),
+            publicKey = publica,
+            privateKey = privada,
+        )
+    }
+
+    /**
+     * Instala el certificado renovado en [destino] y lo hace el activo. El par
+     * anterior se guarda hasta [anteriorValeHastaMillis] o hasta que el nuevo se
+     * use con éxito ([soltarAnterior]): un aparato que se apague justo ahora no
+     * debe quedarse sin ninguno de los dos.
+     */
+    fun activarRenovado(destino: String, pemDeLaCadena: String, anteriorValeHastaMillis: Long): X509Certificate {
+        val cadena = leerPem(pemDeLaCadena)
+        require(cadena.isNotEmpty()) { "Sin certificado en la respuesta" }
+        val hoja = cadena.first()
+        val publica = keystore.getCertificate(destino)?.publicKey ?: error("No hay par nuevo")
+        require(hoja.publicKey.encoded.contentEquals(publica.encoded)) {
+            "El certificado renovado no corresponde al par nuevo"
+        }
+        val privada = keystore.getKey(destino, null) as? PrivateKey ?: error("No hay par nuevo")
+        keystore.setKeyEntry(destino, privada, null, cadena.toTypedArray())
+        val anterior = alias
+        prefs().edit()
+            .putString(CLAVE_ALIAS_ACTIVO, destino)
+            .putString(CLAVE_ALIAS_ANTERIOR, anterior)
+            .putLong(CLAVE_ANTERIOR_VALE_HASTA, anteriorValeHastaMillis)
+            .commit()
+        Log.i(TAG, "certificado renovado: serie ${hoja.serialNumber.toString(16)}, clave $destino")
+        return hoja
+    }
+
+    /**
+     * Borra la clave anterior a la renovación. Con [soloSiVencida], solo si ya
+     * pasó su plazo de gracia; si no, siempre (el nuevo ya ha servido).
+     */
+    fun soltarAnterior(soloSiVencida: Boolean) {
+        val p = prefs()
+        val anterior = p.getString(CLAVE_ALIAS_ANTERIOR, null) ?: return
+        if (soloSiVencida && System.currentTimeMillis() < p.getLong(CLAVE_ANTERIOR_VALE_HASTA, 0L)) return
+        runCatching { keystore.deleteEntry(anterior) }
+        p.edit().remove(CLAVE_ALIAS_ANTERIOR).remove(CLAVE_ANTERIOR_VALE_HASTA).apply()
+        Log.i(TAG, "clave anterior a la renovación borrada ($anterior)")
+    }
+
+    /** Firma con la clave de [otro] alias. */
+    fun firmarCon(otro: String, datos: ByteArray): ByteArray {
+        val privada = keystore.getKey(otro, null) as? PrivateKey ?: error("No hay clave $otro")
+        return Signature.getInstance(Pkcs10.ALGORITMO_FIRMA).run {
+            initSign(privada)
+            update(datos)
+            sign()
+        }
+    }
+
+    fun aliasActivo(): String = alias
+
+    // ── Retirada (credential-lifecycle.md §4) ───────────────────────────────
+
+    /**
+     * Destruye la identidad de la cámara: todas sus claves del Keystore y la
+     * carpeta con CSR y anclas. Los `.fev` NO se tocan: van cifrados para el
+     * servidor y un técnico puede recuperarlos. El BWC se conserva (sale del
+     * serial); una cámara retirada que vuelve se da de alta como nueva.
+     */
+    fun destruir(context: Context) {
+        val ks = keystore
+        val propias = runCatching { ks.aliases().toList() }.getOrDefault(emptyList())
+            .filter { it == ALIAS_INICIAL || it.startsWith("$ALIAS_INICIAL.") }
+        propias.forEach { runCatching { ks.deleteEntry(it) } }
+        File(context.filesDir, CARPETA).deleteRecursively()
+        prefs().edit()
+            .remove(CLAVE_ALIAS_ACTIVO).remove(CLAVE_ALIAS_ANTERIOR).remove(CLAVE_ANTERIOR_VALE_HASTA)
+            .apply()
+        Log.w(TAG, "identidad destruida: ${propias.size} claves borradas")
+    }
+
+    fun aPem(der: ByteArray): String =
+        "-----BEGIN CERTIFICATE-----\n" +
+            Base64.getEncoder().encodeToString(der).chunked(64).joinToString("\n") +
+            "\n-----END CERTIFICATE-----\n"
+
+    fun leerCertificados(texto: String): List<X509Certificate> = leerPem(texto)
 
     private fun leerPem(texto: String): List<X509Certificate> {
         val fabrica = CertificateFactory.getInstance("X.509")

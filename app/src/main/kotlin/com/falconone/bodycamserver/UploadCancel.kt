@@ -74,7 +74,11 @@ object UploadCancel {
         false
     }
 
-    /** Quita la marca. Vuelve a la cola en la próxima reanudación. */
+    /**
+     * Quita esta marca y la de [NoSubir]. False si alguna sigue puesta. La de NoSubir
+     * va la última porque es la que lo frena todo: si falla cualquiera de las dos, no
+     * sale nada, tampoco la transcripción.
+     */
     fun reanudar(incidentId: String): Boolean = try {
         val m = marca(incidentId)
         val habia = m.isFile
@@ -83,17 +87,20 @@ object UploadCancel {
             false
         } else {
             if (habia) Log.i(TAG, "$incidentId: cancelación retirada, vuelve a la cola")
-            true
+            NoSubir.permitir(incidentId)
         }
     } catch (e: Exception) {
         Log.e(TAG, "no se pudo reanudar $incidentId", e)
         false
     }
 
-    /** Los que están esperando subida, con la marca de cada uno. Para el teléfono. */
+    /**
+     * Los que están esperando subida, con la marca de cada uno. Para el teléfono, que
+     * no distingue las dos: ambas son «cancelado» y UPLOAD_RESUME quita las dos.
+     */
     fun resumen(): List<Triple<String, Boolean, Boolean>> =
         EvidenceStore.incidentIds().map { id ->
-            Triple(id, UploadService.isDelivered(id), cancelado(id))
+            Triple(id, UploadService.isDelivered(id), cancelado(id) || NoSubir.frenado(id))
         }
 
     /**
@@ -107,7 +114,7 @@ object UploadCancel {
     fun Context.atenderOrdenDeSubida(intent: Intent) {
         intent.getStringExtra("upload_cancel")?.takeIf { it.isNotBlank() }?.let { cancelar(it) }
         intent.getStringExtra("upload_resume")?.takeIf { it.isNotBlank() }?.let { id ->
-            if (reanudar(id)) UploadService.startIncident(this, id)
+            if (reanudar(id)) UploadService.encolar(this, id)
         }
     }
 }

@@ -99,6 +99,12 @@ object PttTones {
     fun abrirEntrante() = reproducir(listOf(440 to 60, 0 to 40, 660 to 180))
 
     /** tramos = pares (frecuencia en Hz, duración en ms). Frecuencia 0 = silencio. */
+    /** Directo de supervisión en el aire: dos toques bajos y suaves (aviso discreto). */
+    fun directoEmpieza() = reproducir(listOf(740 to 50, 0 to 70, 740 to 50), AMPLITUD_RX)
+
+    /** Directo de supervisión terminado: un toque más grave. */
+    fun directoTermina() = reproducir(listOf(523 to 110), AMPLITUD_RX)
+
     private fun reproducir(tramos: List<Pair<Int, Int>>, amplitud: Double = AMPLITUD) {
         altavoz.execute {
             val pcm = sintetizar(tramos, amplitud)

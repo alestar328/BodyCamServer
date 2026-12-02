@@ -36,8 +36,21 @@ class UploadService : IntentService("FalconUploadService") {
         const val EXTRA_TRANSCRIPT_ID = "transcript_incident_id"
         const val EXTRA_PHOTO_ID    = "photo_id"
 
+        /**
+         * Lo que se puede subir de un incidente al que se le acaba de dar permiso: la
+         * transcripción, si está lista, y el vídeo. Lo que aún no esté listo se encola
+         * solo al terminar, que es cuando se mira la marca ([NoSubir]). Encolarlo dos
+         * veces no lo sube dos veces: las subidas van de una en una y miran el recibo.
+         */
+        fun encolar(context: Context, incidentId: String) {
+            if (Transcriber.sealed(incidentId) != null && !isTranscriptDelivered(incidentId) &&
+                !transcriptRechazadaPorClave(incidentId)) startTranscript(context, incidentId)
+            startIncident(context, incidentId)
+        }
+
         /** Sube un incidente por bloques, reanudable. */
         fun startIncident(context: Context, incidentId: String, lat: Double = 0.0, lon: Double = 0.0) {
+            if (frenado(incidentId)) return
             context.startService(
                 Intent(context, UploadService::class.java).apply {
                     putExtra(EXTRA_INCIDENT_ID, incidentId)
@@ -55,11 +68,12 @@ class UploadService : IntentService("FalconUploadService") {
         }
 
         /**
-         * Sube la transcripción de un incidente (`kind=transcript`). No espera a la
-         * decisión sobre el vídeo ni a que el vídeo llegue: es lo primero que recibe
-         * el backend de un incidente (docs/TRANSCRIPT-FORMAT.md §6).
+         * Sube la transcripción de un incidente (`kind=transcript`), sin esperar a que
+         * el vídeo llegue. Si la parada pregunta, espera al «Sí», como todo lo demás
+         * (docs/TRANSCRIPT-FORMAT.md §6).
          */
         fun startTranscript(context: Context, incidentId: String) {
+            if (frenado(incidentId)) return
             context.startForegroundService(
                 Intent(context, UploadService::class.java).putExtra(EXTRA_TRANSCRIPT_ID, incidentId)
             )
@@ -68,6 +82,10 @@ class UploadService : IntentService("FalconUploadService") {
         /** Entregada cuando su recibo lo dice, como el del vídeo. */
         fun isTranscriptDelivered(incidentId: String): Boolean =
             readJson(transcriptReceiptFile(incidentId))?.optBoolean("delivered") ?: false
+
+        /** La transcripción se subió y el servidor la descartó por la clave (key_rejected). */
+        fun transcriptRechazadaPorClave(incidentId: String): Boolean =
+            ChunkedUploader.rechazadoPorClave(readJson(transcriptReceiptFile(incidentId))?.optString("rejected"))
 
         /**
          * Reencola lo que quedó a medio subir.
@@ -86,15 +104,22 @@ class UploadService : IntentService("FalconUploadService") {
             // Con la credencial rechazada no hay con qué: espera al token nuevo, que
             // es quien vuelve a llamar aquí (BtServerService.procesarToken).
             if (UploadConfig.rechazadoPor != null) return
+            if (!UploadConfig.hayCredencial()) {
+                Log.d(TAG, "sin credencial para el destino — lo pendiente espera")
+                return
+            }
             // Las transcripciones primero: pesan unos KB y el IntentService atiende
             // en orden, así que salen antes que cualquier vídeo de la cola. No las
             // frena la cancelación, que es de los reintentos del vídeo.
             EvidenceStore.incidentIds()
                 .filter { Transcriber.sealed(it) != null && !isTranscriptDelivered(it) }
+                .filterNot { transcriptRechazadaPorClave(it) }
+                .filter { puedeSalir(it, EstadoIncidente.Salida.TRANSCRIPCION) }
                 .forEach { startTranscript(context, it) }
             // Las fotos detrás: pesan poco y cada una es su propio incidente.
             PhotoEvidence.ids()
                 .filterNot { PhotoEvidence.isDelivered(it) }
+                .filterNot { ChunkedUploader.rechazadoPorClave(PhotoEvidence.meta(it)?.optString("rejected")) }
                 .forEach { startPhoto(context, it) }
             // También los entregados con el proxy aún en la unidad: el proxy va antes
             // que el original, así que si falló y el original no, se quedaría sin subir.
@@ -104,6 +129,11 @@ class UploadService : IntentService("FalconUploadService") {
                 // cancelar aquí, porque si no la reanudación los recogería en el
                 // siguiente arranque. Ver UploadCancel.
                 .filterNot { UploadCancel.cancelado(it) }
+                // key_rejected: el servidor ya dijo que no lo guarda tal como va
+                // cifrado. Reintentarlo es subir lo mismo para el mismo no; espera a
+                // que se vuelva a cifrar con la clave real (receipt-schema.md §5).
+                .filterNot { ChunkedUploader.rechazadoPorClave(savedReceipt(it)?.optString("rejected")) }
+                .filter { puedeSalir(it, EstadoIncidente.Salida.EVIDENCIA) }
             if (pending.isEmpty()) return
             Log.d(TAG, "reanudando ${pending.size} incidente(s) sin entregar")
             pending.forEach { id ->
@@ -121,6 +151,29 @@ class UploadService : IntentService("FalconUploadService") {
          */
         fun isDelivered(incidentId: String): Boolean =
             savedReceipt(incidentId)?.optBoolean("delivered") ?: false
+
+        /**
+         * Si el incidente está cerrado ([EstadoIncidente]) y hay credencial para el
+         * destino. Se mira al encolar y otra vez al subir, ANTES de cifrar, conectar o
+         * escribir el recibo: UPLOAD_RESUME, el final de la grabación o un intent ya
+         * encolado no pasan por [resumePending].
+         */
+        private fun puedeSalir(incidentId: String, salida: EstadoIncidente.Salida): Boolean {
+            if (frenado(incidentId)) return false
+            EvidenceStore.retencion(incidentId, salida)?.let {
+                Log.w(TAG, "$incidentId retenido ($salida): $it")
+                return false
+            }
+            if (!UploadConfig.hayCredencial()) {
+                Log.w(TAG, "$incidentId: sin credencial para el destino — espera")
+                return false
+            }
+            return true
+        }
+
+        private fun frenado(incidentId: String): Boolean = NoSubir.frenado(incidentId).also {
+            if (it) Log.i(TAG, "$incidentId: sin un «Sí» — no se sube")
+        }
 
         const val RECEIPT_NAME = "upload.json"
 
@@ -234,7 +287,8 @@ class UploadService : IntentService("FalconUploadService") {
             Log.w(TAG, "$incidentId: credencial rechazada ($it) — espera a un token nuevo")
             return
         }
-        val cancelado = { UploadCancel.cancelado(incidentId) }
+        if (!puedeSalir(incidentId, EstadoIncidente.Salida.EVIDENCIA)) return
+        val cancelado = { UploadCancel.cancelado(incidentId) || NoSubir.frenado(incidentId) }
         val originalDelivered = isDelivered(incidentId)
         val proxy = IncidentProxy.pending(incidentId)
         if (originalDelivered && proxy == null) {
@@ -243,6 +297,7 @@ class UploadService : IntentService("FalconUploadService") {
         }
 
         val base = baseMetadata(incidentId, EvidenceStore.oficialDe(incidentId), lat, lon)
+        val captura = capturaDe(incidentId)
 
         // Solo queda el proxy: el original llegó en una pasada anterior en la que el
         // proxy falló.
@@ -257,6 +312,9 @@ class UploadService : IntentService("FalconUploadService") {
             notify("$incidentId pendiente de cifrar")
             return
         }
+
+        // Desde aquí la unidad y el teléfono ven «subiendo»: manifest y proxy van al 0 %.
+        ProgresoSubida.cambiar(incidentId, ProgresoSubida.Situacion.SUBIENDO, 0)
 
         // Si una pieza se rechaza por la credencial, las siguientes no se intentan:
         // llevarían la misma, o ninguna si el rechazo retiró el token.
@@ -279,15 +337,16 @@ class UploadService : IntentService("FalconUploadService") {
             val outcome = ChunkedUploader.upload(
                 file = manifestFev,
                 fingerprint = cipherSha,
-                metadata = base + mapOf(
+                metadata = sellada(base + mapOf(
                     "kind" to "manifest",
                     "filename" to manifestFev.name,
                     "sha256_cipher" to cipherSha,
                     "sha256_plain" to EvidenceCrypto.sha256(manifest),
                     "encrypted" to "true",
                     "crypto_format" to "FEVD1",
-                ),
+                ), captura),
                 cancelado = cancelado,
+                enPausa = ProgresoSubida::motivoDePausa,
             )
             if (!outcome.delivered) Log.w(TAG, "$incidentId: manifest no subido (${outcome.error})")
             rechazo = outcome.rejection
@@ -300,21 +359,31 @@ class UploadService : IntentService("FalconUploadService") {
         // 3. Evidencia.
         notify("$incidentId — ${payload.file.name}")
         val outcome = rechazo?.let {
-            ChunkedUploader.Outcome(false, null, null, 0, "credencial rechazada", it)
+            ChunkedUploader.Outcome(false, null, null, 0, "rechazada ($it)", it)
         } ?: ChunkedUploader.upload(
             file = payload.file,
             fingerprint = payload.fingerprint,
-            metadata = base + mapOf(
+            metadata = sellada(base + mapOf(
                 "kind" to "evidence",
                 "filename" to payload.file.name,
                 "encrypted" to "true",
                 "crypto_format" to "FEVD1",
                 "sha256_cipher" to payload.fingerprint,
                 "sha256_plain" to payload.plainSha256,
-            ),
+            ), captura),
             cancelado = cancelado,
+            enPausa = ProgresoSubida::motivoDePausa,
+            onPausa = { motivo ->
+                if (motivo != null) ProgresoSubida.cambiar(incidentId, ProgresoSubida.situacionDePausa(motivo), motivo = motivo)
+                else ProgresoSubida.cambiar(incidentId, ProgresoSubida.Situacion.SUBIENDO)
+            },
+            onFallo = { error ->
+                ProgresoSubida.cambiar(incidentId, ProgresoSubida.Situacion.REINTENTANDO,
+                    motivo = ProgresoSubida.motivoDeError(error))
+            },
         ) { sent, total ->
             notify("$incidentId — ${100 * sent / total}%")
+            ProgresoSubida.progreso(incidentId, sent, total)
         }
 
         writeReceipt(incidentId, payload, outcome)
@@ -323,28 +392,61 @@ class UploadService : IntentService("FalconUploadService") {
             outcome.delivered && ChunkedUploader.falloDeIntegridad(outcome, payload.fingerprint) -> {
                 Log.e(TAG, "$incidentId: el servidor NO confirma el hash — revisar")
                 notify("$incidentId: hash no coincide")
+                ProgresoSubida.cambiar(incidentId, ProgresoSubida.Situacion.FALLIDO, motivo = "integrity_failed")
             }
             outcome.delivered -> {
                 Log.d(TAG, "$incidentId entregado (${outcome.bytesSent / 1024} KB enviados)")
                 notify("$incidentId subido")
+                ProgresoSubida.cambiar(incidentId, ProgresoSubida.Situacion.ENTREGADO, 100)
                 EvidenceRetention.purgeIncident(incidentId, outcome.receipt, payload.fingerprint)
             }
             cancelado() -> {
                 Log.w(TAG, "$incidentId: subida cancelada (${outcome.bytesSent / 1024} KB enviados)")
                 notify("$incidentId cancelado")
+                ProgresoSubida.cambiar(incidentId, ProgresoSubida.Situacion.CANCELADO)
             }
             outcome.rejection != null -> {
                 // No es la red: el backend no acepta la sesión con la que se sube.
                 // La evidencia se queda en la unidad; el agente tiene que saberlo.
-                Log.e(TAG, "$incidentId sin entregar: credencial rechazada (${outcome.rejection})")
-                notify("$incidentId — sesión rechazada")
+                if (ChunkedUploader.rechazadoPorClave(outcome.rejection)) {
+                    Log.e(TAG, "$incidentId sin entregar: el servidor no admite la clave de pruebas (key_rejected) — no se reintenta")
+                    notify("$incidentId — rechazado por la clave")
+                } else {
+                    Log.e(TAG, "$incidentId sin entregar: credencial rechazada (${outcome.rejection})")
+                    notify("$incidentId — sesión rechazada")
+                }
+                ProgresoSubida.cambiar(incidentId, ProgresoSubida.Situacion.RECHAZADO, motivo = outcome.rejection)
                 onRejected?.invoke(incidentId, outcome.rejection)
             }
             else -> {
                 Log.e(TAG, "$incidentId sin entregar: ${outcome.error}")
                 notify("$incidentId pendiente — se reanudará")
+                // Agotó los reintentos: sigue en la unidad y se reanuda en el próximo
+                // arranque, token o apertura de la app. El teléfono lo ve como pendiente.
+                ProgresoSubida.cambiar(incidentId, ProgresoSubida.Situacion.FALLIDO,
+                    motivo = ProgresoSubida.motivoDeError(outcome.error).let { if (it == "error") "retries_exhausted" else it })
             }
         }
+    }
+
+    /**
+     * [metadata] con el sello firmado de la cámara (evidence-seal.md). Se calcula
+     * sobre la metadata ya completa: el sello lleva sus hashes, el agente y la
+     * atadura. Sin sello posible, la metadata sale igual y la subida sigue.
+     */
+    private fun sellada(metadata: Map<String, String>, capturadoEnMillis: Long?): Map<String, String> =
+        metadata + SelloEvidencia.campos(metadata, capturadoEnMillis)
+
+    /**
+     * Cuándo empieza lo grabado en un incidente: el primer segmento, pre-roll
+     * incluido (disparo menos el pre-roll entregado, del manifest). Null si el
+     * manifest ya no está o no lo dice.
+     */
+    private fun capturaDe(incidentId: String): Long? {
+        val m = EvidenceStore.manifestOf(incidentId)
+            ?.let { runCatching { JSONObject(it.readText()) }.getOrNull() } ?: return null
+        val disparo = m.optLong("trigger_epoch_ms", 0L).takeIf { it > 0 } ?: return null
+        return disparo - m.optLong("pre_roll_actual_ms", 0L).coerceAtLeast(0L)
     }
 
     /**
@@ -401,6 +503,10 @@ class UploadService : IntentService("FalconUploadService") {
         }
         if (UploadConfig.rechazadoPor != null) return
         if (PhotoEvidence.isDelivered(photoId)) return
+        if (!UploadConfig.hayCredencial()) {
+            Log.w(TAG, "$photoId: sin credencial para el destino — espera")
+            return
+        }
         val sealed = PhotoEvidence.ensureSealed(photoId) ?: return
 
         notify("$photoId — foto")
@@ -408,7 +514,7 @@ class UploadService : IntentService("FalconUploadService") {
         val outcome = ChunkedUploader.upload(
             file = sealed.fev,
             fingerprint = sealed.sha256Cipher,
-            metadata = baseMetadata(photoId, oficial, 0.0, 0.0) + mapOf(
+            metadata = sellada(baseMetadata(photoId, oficial, 0.0, 0.0) + mapOf(
                 "kind" to "evidence",
                 "media_type" to "photo",
                 "filename" to sealed.fev.name,
@@ -416,7 +522,7 @@ class UploadService : IntentService("FalconUploadService") {
                 "crypto_format" to "FEVD1",
                 "sha256_cipher" to sealed.sha256Cipher,
                 "sha256_plain" to sealed.sha256Plain,
-            ),
+            ), PhotoEvidence.meta(photoId)?.optLong("captured_at_epoch_ms")?.takeIf { it > 0 }),
         )
         PhotoEvidence.saveUpload(photoId, outcome, sealed.sha256Cipher)
         when {
@@ -426,7 +532,7 @@ class UploadService : IntentService("FalconUploadService") {
                 Log.d(TAG, "$photoId: foto entregada")
                 EvidenceRetention.purgePhoto(photoId, PhotoEvidence.plainOf(photoId), outcome.receipt, sealed.sha256Cipher)
             }
-            outcome.rejection != null -> Log.e(TAG, "$photoId: credencial rechazada (${outcome.rejection})")
+            outcome.rejection != null -> Log.e(TAG, "$photoId: rechazada (${outcome.rejection})")
             else -> Log.e(TAG, "$photoId: foto sin entregar (${outcome.error}) — se reintentará")
         }
     }
@@ -444,6 +550,7 @@ class UploadService : IntentService("FalconUploadService") {
         }
         if (UploadConfig.rechazadoPor != null) return
         if (isTranscriptDelivered(incidentId)) return
+        if (!puedeSalir(incidentId, EstadoIncidente.Salida.TRANSCRIPCION)) return
         val fev = Transcriber.sealed(incidentId) ?: run {
             Log.w(TAG, "$incidentId: transcripción sin cifrar todavía — no se sube")
             return
@@ -457,7 +564,7 @@ class UploadService : IntentService("FalconUploadService") {
         val outcome = ChunkedUploader.upload(
             file = fev,
             fingerprint = sha,
-            metadata = baseMetadata(incidentId, EvidenceStore.oficialDe(incidentId), lat, lon) + mapOf(
+            metadata = sellada(baseMetadata(incidentId, EvidenceStore.oficialDe(incidentId), lat, lon) + mapOf(
                 "kind" to "transcript",
                 "filename" to fev.name,
                 "encrypted" to "true",
@@ -467,8 +574,9 @@ class UploadService : IntentService("FalconUploadService") {
                 "transcript_of" to (json?.optJSONObject("source")?.optString("sha256_plain") ?: ""),
                 "transcript_language" to (json?.optString("language")?.takeIf { it != "null" } ?: ""),
                 "transcript_status" to (json?.optString("status") ?: ""),
-            ),
-            cancelado = { false },
+            ), capturaDe(incidentId)),
+            // UPLOAD_CANCEL no frena la transcripción; la marca del «No», sí.
+            cancelado = { NoSubir.frenado(incidentId) },
         )
         try {
             transcriptReceiptFile(incidentId).writeText(
@@ -482,6 +590,7 @@ class UploadService : IntentService("FalconUploadService") {
                     put("at_epoch_ms", System.currentTimeMillis())
                     put("receipt", outcome.receipt ?: JSONObject.NULL)
                     outcome.error?.let { put("error", it) }
+                    outcome.rejection?.let { put("rejected", it) }
                 }.toString(2)
             )
         } catch (e: Exception) {
@@ -491,6 +600,10 @@ class UploadService : IntentService("FalconUploadService") {
             outcome.delivered && ChunkedUploader.falloDeIntegridad(outcome, sha) ->
                 Log.e(TAG, "$incidentId: el servidor NO confirma el hash de la transcripción")
             outcome.delivered -> Log.d(TAG, "$incidentId: transcripción entregada")
+            ChunkedUploader.rechazadoPorClave(outcome.rejection) -> {
+                Log.e(TAG, "$incidentId: transcripción rechazada por la clave de pruebas (key_rejected) — no se reintenta")
+                onRejected?.invoke(incidentId, outcome.rejection!!)
+            }
             else -> Log.e(TAG, "$incidentId: transcripción sin entregar (${outcome.error}) — se reintentará")
         }
     }
@@ -516,7 +629,7 @@ class UploadService : IntentService("FalconUploadService") {
         val outcome = ChunkedUploader.upload(
             file = fev,
             fingerprint = sha,
-            metadata = base + mapOf(
+            metadata = sellada(base + mapOf(
                 "kind" to "proxy",
                 "filename" to fev.name,
                 "encrypted" to "true",
@@ -526,8 +639,13 @@ class UploadService : IntentService("FalconUploadService") {
                 "proxy_of" to info.optString("proxy_of"),
                 "proxy_short_side" to minOf(info.optInt("width"), info.optInt("height")).toString(),
                 "proxy_fps" to info.optInt("fps").toString(),
-            ),
-            cancelado = { UploadCancel.cancelado(incidentId) },
+            ), capturaDe(incidentId)),
+            cancelado = { UploadCancel.cancelado(incidentId) || NoSubir.frenado(incidentId) },
+            enPausa = ProgresoSubida::motivoDePausa,
+            onPausa = { motivo ->
+                if (motivo != null) ProgresoSubida.cambiar(incidentId, ProgresoSubida.situacionDePausa(motivo), motivo = motivo)
+                else ProgresoSubida.cambiar(incidentId, ProgresoSubida.Situacion.SUBIENDO)
+            },
         )
         when {
             outcome.delivered && ChunkedUploader.falloDeIntegridad(outcome, sha) ->
@@ -574,7 +692,9 @@ class UploadService : IntentService("FalconUploadService") {
             Log.w(TAG, "$incidentId: el manifest declara cifrado pero falta el .fev — se cifra de nuevo")
         }
 
-        val plain = EvidenceStore.incidentSegments(incidentId).firstOrNull() ?: return null
+        // Nunca «el primero» de varios: sería un trozo. Con el incidente cerrado solo
+        // hay uno (ver puedeSalir); esto es la segunda barrera.
+        val plain = EvidenceStore.incidentSegments(incidentId).singleOrNull() ?: return null
         Log.w(TAG, "$incidentId: sin cifrar al cerrar — se reintenta el cifrado antes de subir")
         val sealed = EvidenceCrypto.seal(plain) ?: return null
         if (!EvidenceStore.addCrypto(incidentId, sealed)) {

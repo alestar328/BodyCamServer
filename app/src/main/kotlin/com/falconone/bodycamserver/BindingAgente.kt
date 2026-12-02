@@ -52,14 +52,14 @@ class BindingAgente(private val context: Context) {
     /**
      * `BIND:<declaracion>:<firma>:<certificado del agente>` (workflow 33).
      *
-     * [anclaDeUsuario] es la CA que emite certificados de agente. Es OTRA que la de
+     * [anclaDeUsuario] son las CA que emiten certificados de agente (vale cualquiera, credential-lifecycle.md §2.3). Es OTRA que la de
      * dispositivos con la que se valido la camara en el emparejamiento, y eso es
      * deliberado: el documento separa los dos dominios de confianza.
      */
-    fun atender(linea: String, nonceDeLaSesion: ByteArray, anclaDeUsuario: X509Certificate?): String {
+    fun atender(linea: String, nonceDeLaSesion: ByteArray, anclaDeUsuario: List<X509Certificate>): String {
         val partes = linea.split(":")
         if (partes.size != 4) return "BIND_FAIL:declaracion mal formada\n"
-        if (anclaDeUsuario == null) {
+        if (anclaDeUsuario.isEmpty()) {
             return "BIND_FAIL:esta bodycam no tiene ancla de usuario instalada\n"
         }
 
@@ -138,11 +138,11 @@ class BindingAgente(private val context: Context) {
      * Tambien va firmada: si cualquiera pudiera deshacerla, bastaria con acercarse
      * a la camara para dejar al agente sin atribucion en mitad de un incidente.
      */
-    fun deshacer(linea: String, anclaDeUsuario: X509Certificate?, certificadoDelAgente: X509Certificate?): String {
+    fun deshacer(linea: String, anclaDeUsuario: List<X509Certificate>, certificadoDelAgente: X509Certificate?): String {
         val activa = enVigor ?: return "UNBIND_OK\n"
         val partes = linea.split(":")
         if (partes.size != 3) return "UNBIND_FAIL:declaracion mal formada\n"
-        if (anclaDeUsuario == null || certificadoDelAgente == null) {
+        if (anclaDeUsuario.isEmpty() || certificadoDelAgente == null) {
             return "UNBIND_FAIL:no hay con que comprobar la firma\n"
         }
 
@@ -187,7 +187,10 @@ class BindingAgente(private val context: Context) {
             .firstOrNull { it.startsWith("CN=") }
             ?.removePrefix("CN=")
 
-    private fun emitidoPor(certificado: X509Certificate, ancla: X509Certificate): Boolean = try {
+    private fun emitidoPor(certificado: X509Certificate, anclas: List<X509Certificate>): Boolean =
+        anclas.any { emitidoPorUna(certificado, it) }
+
+    private fun emitidoPorUna(certificado: X509Certificate, ancla: X509Certificate): Boolean = try {
         certificado.verify(ancla.publicKey)
         certificado.checkValidity()
         true

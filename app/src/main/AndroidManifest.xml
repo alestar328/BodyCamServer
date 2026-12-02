@@ -7,6 +7,8 @@
 
     <!-- Camera & audio -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Posición de la unidad en el STATUS (TOR línea 10). Solo GNSS: PosicionGnss. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />

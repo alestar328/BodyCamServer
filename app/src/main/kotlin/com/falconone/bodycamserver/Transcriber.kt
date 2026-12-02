@@ -45,9 +45,6 @@ private const val TAG = "Transcriber"
  */
 object Transcriber {
 
-    /** Lo que se espera a la transcripción antes de preguntar por el vídeo. */
-    const val WAIT_BEFORE_PROMPT_MILLIS = 90_000L
-
     private const val SCHEMA = "falconone.transcript/1"
     private const val ENGINE = "whisper.cpp"
     private const val MODEL_SHA256 = "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7"
@@ -118,9 +115,6 @@ object Transcriber {
     fun necesitaElVideo(incidentId: String): Boolean =
         !terminada(incidentId) || File(dirOf(incidentId), PENDING).isFile
 
-    /** 0-100 si es la que está en curso, null si no. */
-    fun progreso(incidentId: String): Int? = if (incidentId == current) progress else null
-
     /**
      * El JSON del contrato en claro: lo que se manda al teléfono (§7). Vive en el
      * almacenamiento privado de la app y no en la sdcard: lleva el texto de lo que
@@ -169,6 +163,18 @@ object Transcriber {
         }
     }
 
+    /**
+     * Whisper es lo más pesado que le queda a la unidad tras grabar: con la batería
+     * escasa y sin cargar espera ([Bateria], 2026-12-02). La marca de pendiente sigue
+     * en disco, así que un apagado mientras espera no pierde el trabajo.
+     */
+    private fun esperarCarga(incidentId: String) {
+        if (!Bateria.escasa()) return
+        Log.w(TAG, "$incidentId: batería ${Bateria.nivel}% sin cargar — la transcripción espera a la carga")
+        while (Bateria.escasa()) Thread.sleep(30_000)
+        Log.i(TAG, "$incidentId: batería ${Bateria.nivel}% — sigue la transcripción")
+    }
+
     private fun run(incidentId: String) {
         val dir = dirOf(incidentId).also { it.mkdirs() }
         val pending = File(dir, PENDING)
@@ -181,6 +187,7 @@ object Transcriber {
                 pending.delete()
                 return
             }
+            esperarCarga(incidentId)
             json = File(privateDirOf(incidentId), media.name.removeSuffix(".mp4") + JSON_SUFFIX)
             json.writeText(transcribe(incidentId, media).toString())
             Log.d(TAG, "$incidentId: transcripción escrita (${json.length()} B)")
@@ -189,10 +196,15 @@ object Transcriber {
         // Cifrado. Si falla, la marca se queda y el siguiente arranque lo reintenta:
         // a diferencia del vídeo, la transcripción no sale nunca en claro.
         // El .fev sí va a la sdcard, junto al resto de la evidencia cifrada.
-        if (sealed(incidentId) == null &&
-            EvidenceCrypto.seal(json, File(dir, json.name + EvidenceCrypto.EXTENSION)) == null) {
-            Log.e(TAG, "$incidentId: no se pudo cifrar la transcripción — se reintentará")
-            return
+        // Se cifra aparte y se renombra: un «Sí» o un arranque mientras se cifra no
+        // deben encontrar un .fev a medias ([sealed] solo mira el nombre definitivo).
+        if (sealed(incidentId) == null) {
+            val definitivo = File(dir, json.name + EvidenceCrypto.EXTENSION)
+            val temporal = File(dir, definitivo.name + ".tmp")
+            if (EvidenceCrypto.seal(json, temporal) == null || !temporal.renameTo(definitivo)) {
+                Log.e(TAG, "$incidentId: no se pudo cifrar la transcripción — se reintentará")
+                return
+            }
         }
         pending.delete()
         progress = 100
@@ -226,11 +238,10 @@ object Transcriber {
 
             PcmFile(pcm).use { audio ->
                 if (audio.samples >= SR / 2) {
-                    WhisperNative.nativeDetectLanguage(ctx, audio.read(0, minOf(audio.samples, 30L * SR).toInt()), THREADS)
-                        ?.let { (id, prob) ->
-                            language = WhisperNative.nativeLangStr(id.toInt())
-                            languageProb = round2(prob.toDouble())
-                        }
+                    detectarIdioma(ctx, audio)?.let { (id, prob) ->
+                        language = WhisperNative.nativeLangStr(id)
+                        languageProb = round2(prob)
+                    }
                 }
                 Log.d(TAG, "$incidentId: idioma $language (${languageProb})")
 
@@ -257,6 +268,15 @@ object Transcriber {
                 }
             }
             status = if (segments.length() == 0) "no_speech" else "complete"
+            // Solo se avisa, sin el texto: puede ser un invento o alguien que repite. Aparte,
+            // para que un fallo aquí no convierta en failed una transcripción terminada.
+            runCatching {
+                Repeticiones.rachas(List(segments.length()) { segments.getJSONObject(it).getString("text") })
+                    .forEach {
+                        Log.w(TAG, "$incidentId: frase repetida ${it.veces} veces desde el segmento " +
+                            "${it.desde} — puede ser inventada")
+                    }
+            }.onFailure { Log.w(TAG, "$incidentId: no se pudieron buscar repeticiones: ${it.javaClass.simpleName}") }
         } catch (e: AudioPcm.NoAudioTrack) {
             status = "failed"; error = e.message
         } catch (t: Throwable) {
@@ -325,6 +345,28 @@ object Transcriber {
                 pcm.delete()   // a medias no sirve: se repite entero, son segundos
             }
         }
+    }
+
+    /**
+     * El idioma, con los tramos con más voz ([IdiomaPorVoz]); si no se encuentra voz,
+     * con los primeros 30 s, como antes. Cada tramo es una pasada más de Whisper: entre
+     * una y otra se espera si se está grabando, pero una ya empezada no se corta.
+     */
+    private fun detectarIdioma(ctx: Long, audio: PcmFile): Pair<Int, Double>? {
+        val inicio = SystemClock.elapsedRealtime()
+        val primeros = minOf(audio.samples, IdiomaPorVoz.TRAMO_SEGUNDOS.toLong() * SR).toInt()
+        val tramos = IdiomaPorVoz.tramos(audio.samples, SR) { desde, n -> audio.read(desde, n) }
+            .ifEmpty { listOf(IdiomaPorVoz.Tramo(0, primeros, 1.0)) }
+        val resultados = tramos.mapNotNull { t ->
+            waitWhileBusy()
+            WhisperNative.nativeDetectLanguage(ctx, audio.read(t.desde, t.muestras), THREADS)
+                ?.let { probs -> t.voz to probs }
+        }
+        // Con las esperas incluidas. Para medir en la unidad lo que añade la detección.
+        Log.d(TAG, "idioma con ${resultados.size} de ${tramos.size} tramos (segundo+voz): " +
+            "${tramos.map { "${it.desde / SR}+${round2(it.voz)}" }}, " +
+            "${SystemClock.elapsedRealtime() - inicio} ms")
+        return IdiomaPorVoz.combinar(resultados)
     }
 
     /**

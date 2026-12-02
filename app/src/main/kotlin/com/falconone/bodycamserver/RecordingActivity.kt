@@ -12,7 +12,6 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
-import android.media.MediaRecorder
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
@@ -54,7 +53,7 @@ enum class CaptureState { IDLE, ARMED, RECORDING }
  *                       ^                    │
  *                       └────── stop() ──────┘
  *
- * En ARMED la cámara está abierta y MediaRecorder rota segmentos sobre el anillo
+ * En ARMED la cámara está abierta y el grabador rota segmentos sobre el anillo
  * de [EvidenceStore], que se va autodescartando: la unidad "recuerda" los últimos
  * [EvidenceStore.PRE_ROLL_MILLIS] sin guardar nada permanente. Al pulsar grabar, los
  * segmentos que cubren el pre-roll se promueven al incidente (un renameTo, sin
@@ -85,6 +84,10 @@ class RecordingActivity : ComponentActivity() {
         private const val EXTRA_ASK_UPLOAD = "ask_upload"
 
         @Volatile var state: CaptureState = CaptureState.IDLE
+            private set
+
+        /** La captura puede dar fotogramas al directo (vista previa por GPU montada). */
+        @Volatile var daFotogramasAlDirecto = false
             private set
 
         /** Para los llamantes que solo distinguen "grabando o no": botones
@@ -119,7 +122,7 @@ class RecordingActivity : ComponentActivity() {
          *
          * Cierto durante los primeros [PROMPT_GUARD_MILLIS] con la pregunta
          * abierta: esa ventana es el rebote del mismo botón que acaba de parar.
-         * `ButtonDebounce` no lo caza porque `mediaRecorder.stop()` bloquea el
+         * `ButtonDebounce` no lo caza porque `grabador.parar()` bloquea el
          * hilo principal más que sus 300 ms. Pasada la ventana, una pulsación
          * deliberada sí vale y cuenta como "no enviar" (ver [onNewIntent]).
          */
@@ -141,6 +144,11 @@ class RecordingActivity : ComponentActivity() {
         /** Arranca el servicio de grabación continua (anillo pre-evento). */
         fun arm(context: Context) {
             serviceRequested = true
+            // Sonda de debug con la cámara: el anillo se arma al terminar ella.
+            if (SondaDirecto.ocupaLaCamara) {
+                Log.d(TAG, "arm aplazado: SondaDirecto tiene la cámara")
+                return
+            }
             launch(context, recordNow = false)
         }
 
@@ -155,6 +163,8 @@ class RecordingActivity : ComponentActivity() {
          * nunca se rechaza una petición de grabar, solo se graba sin pre-roll.
          */
         fun start(context: Context) {
+            // Grabar manda sobre la sonda de debug: se le quita la cámara ya.
+            SondaDirecto.cederCamara()
             if (state == CaptureState.ARMED) {
                 context.sendBroadcast(Intent(ACTION_REC).setPackage(context.packageName))
             } else {
@@ -189,7 +199,7 @@ class RecordingActivity : ComponentActivity() {
 
     // ── Cámara y grabador ─────────────────────────────────────────────────────
 
-    private var mediaRecorder: MediaRecorder? = null
+    private var grabador: GrabadorEvidencia? = null
     private var cameraDevice: CameraDevice? = null
     private var captureSession: CameraCaptureSession? = null
 
@@ -199,6 +209,9 @@ class RecordingActivity : ComponentActivity() {
      * el segmento en curso del anillo; cambiar la petición no.
      */
     @Volatile private var peticion: CaptureRequest.Builder? = null
+
+    /** La vista previa por la GPU; null si no se pudo montar (ver [openCamera]). */
+    private var vistaGl: VistaPreviaGl? = null
     private var admiteMonocromo = false
 
     private val cameraThread = HandlerThread("FalconCamThread").also { it.start() }
@@ -210,11 +223,11 @@ class RecordingActivity : ComponentActivity() {
 
     // ── Estado del anillo y del incidente ─────────────────────────────────────
 
-    /** Segmento que MediaRecorder tiene abierto ahora mismo. Nunca se borra ni se mueve. */
+    /** Segmento que el grabador tiene abierto ahora mismo. Nunca se borra ni se mueve. */
     @Volatile private var inFlight: File? = null
 
     /**
-     * Segmento ya entregado con setNextOutputFile. MediaRecorder puede haberlo
+     * Segmento siguiente, anunciado antes de crearse. El grabador puede haberlo
      * abierto ya: el aviso de rotación llega DESPUÉS del cambio real, así que
      * durante esa ventana este es el fichero que se está escribiendo. Por eso
      * los intocables son dos y no uno — verificado en dispositivo: promover con
@@ -263,6 +276,7 @@ class RecordingActivity : ComponentActivity() {
                 armed = state == CaptureState.ARMED,
                 recording = isRecording,
                 streaming = LivestreamService.isStreaming,
+                subida = ProgresoSubida.textoPantalla(),
             )
             mainHandler.postDelayed(this, 1000L)
         }
@@ -279,38 +293,9 @@ class RecordingActivity : ComponentActivity() {
 
     // ── Finalización de incidentes ────────────────────────────────────────────
     // Al cerrar, los segmentos se ensamblan en un único MP4 en un hilo propio
-    // (IncidentAssembler). La subida necesita dos cosas que llegan en cualquier
-    // orden: el vídeo terminado y la decisión (Yes/No del prompt, o automática
-    // en paradas del teléfono). Ambos mapas se tocan solo en el hilo principal.
-    private val uploadDecisions = HashMap<String, Boolean>()
-    private val assembledIncidents = HashSet<String>()
-
-    // ── Espera a la transcripción ─────────────────────────────────────────────
-    // Entre la parada y la pregunta: el agente ve "Transcribing…" hasta que la
-    // transcripción está (y ya ha salido hacia el backend) o hasta el tope de
-    // Transcriber.WAIT_BEFORE_PROMPT_MILLIS. Pasado el tope se pregunta igual y la
-    // transcripción sigue en su hilo. Solo hilo principal.
-
-    /** Incidente cuya transcripción se espera, o null. */
-    private var transcriptWaitId: String? = null
-    private var transcriptWaitDeadline = 0L
-
-    /**
-     * Incidentes ya ensamblados y con la transcripción encolada (o que no la
-     * tendrán). Hasta entonces Transcriber no sabe nada de ellos y los daría por
-     * terminados: sin esto la pregunta saldría al instante.
-     */
-    private val transcriptionQueued = HashSet<String>()
-
-    /** Sube el incidente cuando el ensamblado terminó Y hay decisión afirmativa. */
-    private fun maybeUploadAssembled(id: String) {
-        if (id !in assembledIncidents) return
-        val approved = uploadDecisions[id] ?: return
-        assembledIncidents.remove(id)
-        uploadDecisions.remove(id)
-        if (approved) UploadService.startIncident(applicationContext, id)
-        else Log.d(TAG, "$id ensamblado; se queda solo en la unidad")
-    }
+    // (IncidentAssembler). Si se sube o no lo decide solo la marca de NoSubir, en
+    // disco: se mira al terminar el cierre y al contestar «Sí», en cualquier orden.
+    // Las paradas que no preguntan no tienen marca y se suben solas.
 
     /**
      * Ensambla el incidente en un hilo propio y, al terminar, cifra el vídeo, hace
@@ -325,32 +310,28 @@ class RecordingActivity : ComponentActivity() {
      * sobre el que tiene sentido calcular el hash de custodia. Si falla, el
      * incidente sigue su curso sin cifrar —perder la evidencia sería peor— y el
      * manifest sale sin bloque `crypto`, que es justo la señal a revisar.
+     *
+     * Los pasos, y lo que pasa si uno falla o se corta, están en [CierreIncidente].
      */
     private fun finalizeIncidentAsync(id: String, armedAt: Long, trigger: Long, stopped: Long) {
+        CierreIncidente.reservar(id)   // antes del hilo: abrir la app no debe reanudarlo
+        ProgresoSubida.cerrando(id)    // el teléfono ve «preparando» en vez de nada
         Thread {
-            val file = IncidentAssembler.assemble(id)
+            val file = CierreIncidente.unir(id, armedAt, trigger, stopped)
             // La transcripción arranca ya, en su propio hilo, sobre el MP4 en claro:
             // no espera al cifrado ni al proxy, ni los retrasa (TRANSCRIPT-FORMAT §6).
             file?.let { Transcriber.enqueue(applicationContext, id, it) }
-            mainHandler.post {
-                transcriptionQueued.add(id)
-                if (file == null) Log.w(TAG, "$id sin vídeo ensamblado: no habrá transcripción")
+            if (file == null) Log.w(TAG, "$id sin vídeo ensamblado: no habrá transcripción")
+            try {
+                CierreIncidente.completar(id, armedAt, trigger, stopped, file)
+            } finally {
+                CierreIncidente.liberar(id)
             }
-            val sealed = file?.let { EvidenceCrypto.seal(it) }
-            if (file != null && sealed == null) Log.e(TAG, "$id quedó SIN cifrar")
-            // El proxy sale del original en claro, que la unidad conserva (EVD-007).
-            // Va detrás del cifrado: el hash de custodia no espera a nada.
-            val proxy = file?.let {
-                IncidentProxy.make(id, it, proxyOf = sealed?.plainSha256 ?: EvidenceCrypto.sha256(it))
-            }
-            EvidenceStore.writeManifest(id, armedAt, trigger, stopped, sealed, proxy)
             // Sin MediaScanner: la evidencia no aparece en la galería (25-oct-2026).
-            mainHandler.post {
-                assembledIncidents.add(id)
-                maybeUploadAssembled(id)
-            }
+            mainHandler.post { UploadService.startIncident(applicationContext, id) }
         }.start()
     }
+
     private var promptDeadline = 0L
 
     /**
@@ -410,10 +391,15 @@ class RecordingActivity : ComponentActivity() {
 
     private fun updateElapsedLabel() {
         val total = ((SystemClock.elapsedRealtime() - recordingStartElapsed) / 1000).coerceAtLeast(0)
+        // La batería se relee cada 30 s y al empezar: es el broadcast fijo del
+        // sistema, sin receptor, pero no hace falta cada segundo.
+        val bateria = if (total % 30 == 0L || overlayState.bateria == null)
+            HardwareHelper().batteryLevel(this).takeIf { it >= 0 } else overlayState.bateria
         overlayState = overlayState.copy(
             elapsed = String.format(
                 Locale.US, "● REC  %02d:%02d:%02d", total / 3600, (total / 60) % 60, total % 60
-            )
+            ),
+            bateria = bateria,
         )
     }
 
@@ -475,7 +461,10 @@ class RecordingActivity : ComponentActivity() {
     // abierta los toques son de sus botones Yes/No.
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (overlayState.prompt != null) return super.dispatchTouchEvent(ev)
-        if (overlayState.transcribing != null) return true   // nada que tocar aún
+        if (overlayState.aviso != null) {
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) cerrarAviso()
+            return true
+        }
         if (ev.actionMasked == MotionEvent.ACTION_DOWN && isRecording) {
             setScreenAwake(!screenAwake)
         }
@@ -565,7 +554,7 @@ class RecordingActivity : ComponentActivity() {
         mainHandler.removeCallbacks(monitorTick)
         mainHandler.removeCallbacks(elapsedTick)
         mainHandler.removeCallbacks(promptCountdown)
-        mainHandler.removeCallbacks(transcriptWaitTick)
+        mainHandler.removeCallbacks(avisoCaduca)
         mainHandler.removeCallbacks(panelTick)
         monitorJpeg = null
         try {
@@ -593,7 +582,7 @@ class RecordingActivity : ComponentActivity() {
             val characteristics = manager.getCameraCharacteristics(cameraId)
             sensorOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
             applyPreviewTransform(sensorOrientation)
-            val profile = RecordingProfile.choose(characteristics)
+            val profile = RecordingProfile.choose(characteristics, CalidadGrabacion.actual(this))
             admiteMonocromo = characteristics.get(CameraCharacteristics.CONTROL_AVAILABLE_EFFECTS)
                 ?.contains(CaptureRequest.CONTROL_EFFECT_MODE_MONO) == true
             if (!admiteMonocromo) Log.w(TAG, "la cámara no ofrece efecto monocromo: el modo noche grabará en color")
@@ -603,13 +592,32 @@ class RecordingActivity : ComponentActivity() {
             EvidenceStore.clearRing()
             armedAtMillis = System.currentTimeMillis()
 
-            val recorder = buildRecorder(profile) ?: return
+            // El reloj de las marcas de la cámara: el audio del grabador se pone en el mismo.
+            val relojRealtime = characteristics.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ==
+                CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
+            val recorder = buildRecorder(profile, relojRealtime) ?: return
 
             val st = textureView.surfaceTexture ?: run {
-                fail("SurfaceTexture nula"); recorder.release(); return
+                fail("SurfaceTexture nula"); recorder.parar(); return
             }
             st.setDefaultBufferSize(1280, 720)
-            val previewSurface = Surface(st)
+            // La vista previa pasa por la GPU para que el directo de supervisión
+            // pueda sacar fotogramas de ella (ver VistaPreviaGl). Si la GPU falla,
+            // la cámara pinta directa en la pantalla como siempre y el directo
+            // contestará camera_busy: la evidencia nunca depende de esto.
+            val pantalla = Surface(st)
+            vistaGl = try {
+                VistaPreviaGl(
+                    pantalla, 1280, 720,
+                    perfil = { DirectoSupervision.perfilActual },
+                    quiere = { DirectoSupervision.quiereFotogramas || PruebaDirecto.midiendo },
+                    alLeer = { rgba, p -> DirectoSupervision.fotograma(rgba, p, sensorOrientation) },
+                ).also { it.iniciar() }
+            } catch (e: Throwable) {
+                Log.e(TAG, "vista previa por GPU no disponible, sin directo: ${e.message}")
+                null
+            }
+            val previewSurface = vistaGl?.entrada ?: pantalla
             val recorderSurface = recorder.surface
 
             manager.openCamera(cameraId, object : CameraDevice.StateCallback() {
@@ -632,24 +640,24 @@ class RecordingActivity : ComponentActivity() {
                                         peticion = req
                                         session.setRepeatingRequest(req.build(), null, cameraHandler)
                                         ModoNoche.alCambiar = { deNoche -> cameraHandler.post { cambiarEfecto(deNoche) } }
-                                        recorder.start()
-                                        mediaRecorder = recorder
+                                        recorder.empezar()
+                                        grabador = recorder
                                         enterArmed()
                                     } catch (e: Exception) {
                                         fail("No se pudo arrancar la captura: ${e.message}")
-                                        recorder.release(); camera.close(); finish()
+                                        recorder.parar(); camera.close(); finish()
                                     }
                                 }
                                 override fun onConfigureFailed(session: CameraCaptureSession) {
                                     fail("Configuración de sesión fallida")
-                                    recorder.release(); camera.close(); finish()
+                                    recorder.parar(); camera.close(); finish()
                                 }
                             },
                             cameraHandler
                         )
                     } catch (e: Exception) {
                         fail("createCaptureSession: ${e.message}")
-                        recorder.release(); camera.close(); finish()
+                        recorder.parar(); camera.close(); finish()
                     }
                 }
                 override fun onDisconnected(camera: CameraDevice) {
@@ -690,33 +698,35 @@ class RecordingActivity : ComponentActivity() {
     }
 
     /**
-     * MediaRecorder configurado para rotar solo. La rotación es por tamaño
-     * porque la API no avisa por duración: solo existe MAX_FILESIZE_APPROACHING.
-     * Tamaño y bitrate salen de [RecordingProfile]: 1080p si la cámara lo ofrece.
+     * El grabador de la evidencia ([GrabadorEvidencia]): H.264 + AAC con un solo
+     * AudioRecord, que reparte el audio también al directo ([MicrofonoCompartido]).
+     * Rota solo, cada ~15 s en un fotograma clave. Tamaño y bitrate salen de
+     * [RecordingProfile]: 1080p si la cámara lo ofrece.
+     *
+     * Los avisos de rotación llegan en el hilo del codificador; se llevan al hilo
+     * principal como llegaban los de MediaRecorder, salvo [pendingNext], que tiene
+     * que estar puesto ANTES de que el fichero nuevo exista (ver [activeSegments]).
      */
-    private fun buildRecorder(profile: RecordingProfile): MediaRecorder? {
+    private fun buildRecorder(profile: RecordingProfile, relojRealtime: Boolean): GrabadorEvidencia? {
         val first = EvidenceStore.newBufferSegment()
+        falloDelGrabador = null
         return try {
-            MediaRecorder().apply {
-                setAudioSource(MediaRecorder.AudioSource.MIC)
-                setVideoSource(MediaRecorder.VideoSource.SURFACE)
-                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setVideoSize(profile.width, profile.height)
-                setVideoFrameRate(30)
-                setVideoEncodingBitRate(profile.bitRate)
-                setOrientationHint((sensorOrientation + 270) % 360)  // 90°→0° ajuste bodycam
-                setMaxFileSize(EvidenceStore.segmentBytes(profile.bitRate))
-                setOutputFile(first.absolutePath)
-                setOnInfoListener { _, what, _ -> onRecorderInfo(what) }
-                setOnErrorListener { _, what, extra ->
-                    fail("MediaRecorder error $what (extra=$extra)")
-                }
-                prepare()
-            }.also {
+            GrabadorEvidencia(
+                perfil = profile,
+                orientacion = (sensorOrientation + 270) % 360,  // 90°→0° ajuste bodycam
+                relojRealtime = relojRealtime,
+                primerFichero = first,
+                nuevoFichero = { EvidenceStore.newBufferSegment() },
+                alAbrir = { next -> pendingNext = next },
+                alSellar = { _ -> mainHandler.post { onNextFileStarted() } },
+                alFallar = { motivo ->
+                    falloDelGrabador = "grabador: $motivo"
+                    mainHandler.post { fail("Grabador: $motivo") }
+                },
+            ).also {
+                it.preparar()
                 inFlight = first
-                Log.d(TAG, "recorder listo a ${profile.label}, primer segmento ${first.name}")
+                Log.d(TAG, "grabador listo a ${profile.label}, primer segmento ${first.name}")
             }
         } catch (e: Exception) {
             fail("No se pudo preparar el grabador: ${e.message}")
@@ -724,32 +734,12 @@ class RecordingActivity : ComponentActivity() {
         }
     }
 
-    private fun onRecorderInfo(what: Int) {
-        when (what) {
-            MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_APPROACHING -> {
-                // Hay que entregar el siguiente fichero ANTES de llegar al límite;
-                // si no llegamos, salta MAX_FILESIZE_REACHED y la captura para.
-                val next = EvidenceStore.newBufferSegment()
-                try {
-                    mediaRecorder?.setNextOutputFile(next)
-                    pendingNext = next
-                } catch (e: Exception) {
-                    fail("setNextOutputFile: ${e.message}")
-                }
-            }
-
-            MediaRecorder.MEDIA_RECORDER_INFO_NEXT_OUTPUT_FILE_STARTED -> {
-                // Único instante en que el segmento anterior está cerrado y sellado.
-                val sealed = inFlight
-                inFlight = pendingNext
-                pendingNext = null
-                if (sealed != null) onSegmentSealed(sealed)
-            }
-
-            MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED -> {
-                fail("Rotación perdida — la captura se ha detenido")
-            }
-        }
+    /** Único instante en que el segmento anterior está cerrado y sellado. */
+    private fun onNextFileStarted() {
+        val sealed = inFlight
+        inFlight = pendingNext
+        pendingNext = null
+        if (sealed != null) onSegmentSealed(sealed)
     }
 
     /**
@@ -771,6 +761,7 @@ class RecordingActivity : ComponentActivity() {
     // ── Transiciones ──────────────────────────────────────────────────────────
 
     private fun enterArmed() {
+        daFotogramasAlDirecto = vistaGl != null
         state = CaptureState.ARMED
         lastError = null
         incidentId = null
@@ -807,20 +798,17 @@ class RecordingActivity : ComponentActivity() {
         // Empezar a grabar con la pregunta del incidente anterior abierta cuenta
         // como no enviarlo: el vídeo sigue en la unidad de todas formas.
         if (overlayState.prompt != null) resolveUploadPrompt(send = false)
-        // Lo mismo si aún se esperaba a la transcripción: la pregunta ya no saldrá.
-        // La transcripción no se pierde: se pausa mientras se graba y se sube luego.
-        endTranscriptWait()?.let { previous ->
-            promptHoldsScreen = false
-            isAwaitingUploadAnswer = false
-            uploadDecisions[previous] = false
-            Log.d(TAG, "Grabando otra vez durante la espera → $previous se queda en la unidad")
-            maybeUploadAssembled(previous)
-        }
+        quitarAviso()
 
         val now = System.currentTimeMillis()
         val id = EvidenceStore.newIncidentId()
         // Antes de promover: los segmentos del pre-roll toman ya la placa del agente.
         EvidenceStore.guardarOficial(id, AgenteDeServicio.oficial())
+        // También antes de promover. Si no se puede anotar se graba igual, pero el
+        // incidente se queda en la unidad (ver CierreIncidente.unir).
+        EvidenceStore.marcarCierre(
+            id, EstadoIncidente.Marca(EstadoIncidente.Etapa.ABIERTO, armado = armedAtMillis, disparo = now),
+        )
 
         // Congelar el anillo antes de promover: desde este cambio de estado
         // onSegmentSealed deja de recortar y empieza a adoptar.
@@ -846,8 +834,8 @@ class RecordingActivity : ComponentActivity() {
             // No había incidente. Con la pregunta abierta esto es el rebote del
             // botón que acaba de parar: se ignora. Sin servicio pedido, es un
             // "detener" a secas y hay que cerrar del todo.
-            if (overlayState.prompt != null || transcriptWaitId != null) {
-                Log.d(TAG, "Parada redundante con la pregunta abierta → ignorada")
+            if (overlayState.prompt != null || overlayState.aviso != null) {
+                Log.d(TAG, "Parada redundante con la pregunta o un aviso → ignorada")
                 return
             }
             if (!serviceRequested) disarmAndFinish()
@@ -858,25 +846,26 @@ class RecordingActivity : ComponentActivity() {
 
         // Cerrar el grabador sella la cola del incidente: lo que quede en el
         // anillo es, por definición, parte de este incidente.
-        teardownCapture()
+        teardownCapture()?.let { EvidenceStore.cierreFallido(id, it) }
         EvidenceStore.drainBufferInto(id)
 
         incidentId = null
         state = CaptureState.IDLE
         notifyStateChanged()
 
-        // La decisión de subir y el vídeo terminado llegan en cualquier orden;
-        // maybeUploadAssembled los junta. En paradas del teléfono la decisión
-        // es automática: sí.
-        if (askUpload) {
-            // La respuesta decide la subida, nunca si se guarda: el incidente ya
-            // está sellado en disco. Mientras se transcribe y se contesta, los
-            // segmentos se cosen en un único MP4 y el servicio se rearma por debajo.
-            startTranscriptWait(id)
-        } else {
-            uploadDecisions[id] = true
-        }
-        finalizeIncidentAsync(id, armedAtMillis, triggerMillis, stopped)
+        // La respuesta decide la subida, nunca si se guarda. Se pregunta nada más
+        // parar: mientras se contesta, los segmentos se cosen en un único MP4, se
+        // transcribe y el servicio se rearma por debajo (30-nov-2026). La marca de
+        // «no subir» va antes que nada: ver NoSubir.alParar.
+        NoSubir.alParar(
+            id, askUpload,
+            preguntar = { showUploadPrompt(id) },
+            cerrar = { finalizeIncidentAsync(id, armedAtMillis, triggerMillis, stopped) },
+            avisar = {
+                Log.e(TAG, "$id: sin marca de «no subir» — no se cierra, se conserva todo")
+                mostrarAviso("$id not closed.\nIt is kept on this unit. Report it.")
+            },
+        )
 
         if (serviceRequested) {
             mainHandler.post { openCamera() }   // volver a ARMED con anillo limpio
@@ -892,9 +881,8 @@ class RecordingActivity : ComponentActivity() {
         if (state == CaptureState.RECORDING && id != null) {
             // Nunca perder un incidente en curso por un apagado: se ensambla y
             // sube igual, en sus hilos, aunque esta activity muera ya.
-            teardownCapture()
+            teardownCapture()?.let { EvidenceStore.cierreFallido(id, it) }
             EvidenceStore.drainBufferInto(id)
-            uploadDecisions[id] = true
             finalizeIncidentAsync(id, armedAtMillis, triggerMillis, System.currentTimeMillis())
         } else {
             teardownCapture()
@@ -907,23 +895,46 @@ class RecordingActivity : ComponentActivity() {
         finish()
     }
 
-    /** Cierra grabador y sesión. Deja el último fichero sellado en disco. */
-    private fun teardownCapture() {
+    /**
+     * Por qué falló el grabador en curso, o null. Lo escribe su hilo en el momento: el
+     * aviso por el hilo principal puede llegar con el incidente ya parado.
+     */
+    @Volatile private var falloDelGrabador: String? = null
+
+    /**
+     * Cierra grabador y sesión. Deja el último fichero sellado en disco. Devuelve por
+     * qué falló el grabador, o null si no avisó de ningún fallo.
+     */
+    private fun teardownCapture(): String? {
+        daFotogramasAlDirecto = false
         mainHandler.removeCallbacks(monitorTick)
         mainHandler.removeCallbacks(elapsedTick)
         monitorJpeg = null
         ModoNoche.alCambiar = null
         peticion = null
+        val t0 = SystemClock.elapsedRealtime()
         try { captureSession?.stopRepeating() } catch (_: Exception) {}
         try { captureSession?.close() } catch (_: Exception) {}
         captureSession = null
-        try { mediaRecorder?.stop() } catch (e: Exception) { Log.w(TAG, "recorder.stop: ${e.message}") }
-        try { mediaRecorder?.release() } catch (_: Exception) {}
-        mediaRecorder = null
+        val t1 = SystemClock.elapsedRealtime()
+        // Bloquea hasta que el último segmento está cerrado y completo en disco.
+        try { grabador?.parar() } catch (e: Exception) {
+            Log.w(TAG, "grabador.parar: ${e.message}")
+            if (falloDelGrabador == null) falloDelGrabador = "al parar el grabador: ${e.message}"
+        }
+        grabador = null
+        val t2 = SystemClock.elapsedRealtime()
         try { cameraDevice?.close() } catch (_: Exception) {}
         cameraDevice = null
+        val t3 = SystemClock.elapsedRealtime()
+        // Después de cerrar la cámara: hasta entonces aún puede mandarle fotogramas.
+        vistaGl?.liberar()
+        vistaGl = null
+        Log.d(TAG, "captura cerrada en ${SystemClock.elapsedRealtime() - t0} ms (sesión ${t1 - t0}, " +
+            "grabador ${t2 - t1}, cámara ${t3 - t2}, GPU ${SystemClock.elapsedRealtime() - t3})")
         pendingNext = null
         inFlight = null
+        return falloDelGrabador
     }
 
     private fun fail(reason: String) {
@@ -942,52 +953,6 @@ class RecordingActivity : ComponentActivity() {
     }
 
     // ── Pregunta de envío ─────────────────────────────────────────────────────
-
-    private fun startTranscriptWait(incidentId: String) {
-        transcriptWaitId = incidentId
-        // La pantalla se sujeta y los botones físicos se tratan como con la
-        // pregunta abierta: la espera es parte de ella.
-        promptHoldsScreen = true
-        isAwaitingUploadAnswer = true
-        promptOpenedAt = SystemClock.elapsedRealtime()
-        setScreenAwake(true)
-        transcriptWaitDeadline = SystemClock.elapsedRealtime() + Transcriber.WAIT_BEFORE_PROMPT_MILLIS
-        mainHandler.post(transcriptWaitTick)
-        Log.d(TAG, "Esperando la transcripción de $incidentId antes de preguntar")
-    }
-
-    private val transcriptWaitTick = object : Runnable {
-        override fun run() {
-            val id = transcriptWaitId ?: return
-            val left = transcriptWaitDeadline - SystemClock.elapsedRealtime()
-            val done = id in transcriptionQueued && Transcriber.terminada(id)
-            if (done || left <= 0) {
-                Log.d(TAG, if (done) "Transcripción de $id lista → pregunta"
-                           else "Tope de espera: $id se sigue transcribiendo en segundo plano")
-                endTranscriptWait()
-                showUploadPrompt(id)
-                return
-            }
-            overlayState = overlayState.copy(
-                transcribing = TranscribingState(
-                    label = id,
-                    percent = Transcriber.progreso(id),
-                    secondsLeft = ((left + 999) / 1000).toInt(),
-                )
-            )
-            mainHandler.postDelayed(this, 500)
-        }
-    }
-
-    /** Quita la espera de pantalla. Devuelve el incidente que se esperaba, o null. */
-    private fun endTranscriptWait(): String? {
-        val id = transcriptWaitId ?: return null
-        transcriptWaitId = null
-        transcriptionQueued.remove(id)
-        mainHandler.removeCallbacks(transcriptWaitTick)
-        overlayState = overlayState.copy(transcribing = null)
-        return id
-    }
 
     private fun showUploadPrompt(incidentId: String) {
         promptIncidentId = incidentId
@@ -1015,13 +980,42 @@ class RecordingActivity : ComponentActivity() {
         isAwaitingUploadAnswer = false
         mainHandler.removeCallbacks(promptCountdown)
         overlayState = overlayState.copy(prompt = null)
-        uploadDecisions[id] = send
+        // Con «No» no se escribe nada: la marca ya estaba (ver NoSubir).
         Log.d(TAG, if (send) "Prompt → SÍ, $id se subirá al terminar el ensamblado"
-                   else "Prompt → NO, $id se queda solo en la unidad")
-        maybeUploadAssembled(id)
+                   else "Prompt → NO, $id no se sube hasta reactivarlo")
+        if (send) {
+            if (NoSubir.permitir(id)) UploadService.encolar(applicationContext, id)
+            else mostrarAviso("$id will not be sent.\nIt is kept on this unit. Report it.")
+        }
         // Si el servicio sigue armado la activity continúa (es el anillo); si no,
         // ya no queda nada que hacer aquí.
-        if (!isHoldingCamera && !serviceRequested) finish()
+        if (overlayState.aviso == null && !isHoldingCamera && !serviceRequested) finish()
+    }
+
+    // ── Aviso de que algo no se pudo guardar ──────────────────────────────────
+
+    private val avisoCaduca = Runnable { cerrarAviso() }
+
+    /** Se quita con un toque, al grabar otra vez o a los [PROMPT_TIMEOUT_MILLIS]. */
+    private fun mostrarAviso(texto: String) {
+        promptHoldsScreen = true
+        overlayState = overlayState.copy(aviso = texto)
+        setScreenAwake(true)
+        mainHandler.removeCallbacks(avisoCaduca)
+        mainHandler.postDelayed(avisoCaduca, PROMPT_TIMEOUT_MILLIS)
+    }
+
+    private fun quitarAviso() {
+        mainHandler.removeCallbacks(avisoCaduca)
+        if (overlayState.aviso == null) return
+        overlayState = overlayState.copy(aviso = null)
+        promptHoldsScreen = overlayState.prompt != null
+    }
+
+    private fun cerrarAviso() {
+        quitarAviso()
+        // Como al contestar la pregunta: sin servicio ya no queda nada que hacer aquí.
+        if (overlayState.prompt == null && !isHoldingCamera && !serviceRequested) finish()
     }
 
     /**

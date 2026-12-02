@@ -17,6 +17,18 @@ private const val TAG = "FalconProxy"
  */
 object IncidentProxy {
 
+    /**
+     * Si la unidad hace el proxy al cerrar. `false` desde el 2026-12-02, por decisión
+     * del usuario: con un vídeo de 10 min a 720p el proxy alargaba el cierre unos
+     * 15 min, y un apagado en ese rato lo cortaba (INC_000058). Nexus analiza el
+     * original si no hay proxy y el rótulo del oficial lo dibuja el panel al
+     * reproducir (aeria-contracts: upload-protocol §6, sos-and-proxy §1.4).
+     *
+     * El código se queda: los incidentes de antes pueden tener su proxy pendiente
+     * de subir, y volver a hacerlo en la unidad es esta línea.
+     */
+    const val EN_LA_UNIDAD = false
+
     /** Proxy ya cifrado y lo que hay que declarar de él en el manifest y al subirlo. */
     data class Result(
         val sealed: EvidenceCrypto.Sealed,

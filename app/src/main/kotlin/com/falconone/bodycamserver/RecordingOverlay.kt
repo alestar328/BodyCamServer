@@ -69,31 +69,28 @@ data class PromptState(
 )
 
 /**
- * Espera a la transcripción del audio antes de la pregunta de envío
- * (docs/TRANSCRIPT-FORMAT.md §6). [percent] es null mientras aún no ha empezado
- * Whisper (montando el vídeo, sacando el audio). [secondsLeft] es lo que falta
- * para que salga la pregunta aunque no haya terminado.
- */
-data class TranscribingState(
-    val label: String,
-    val percent: Int?,
-    val secondsLeft: Int,
-)
-
-/**
  * @param elapsed texto del contador, o null si no se muestra (parado o en reposo).
  * @param covered capa de reposo puesta. No apaga el panel — Android no lo permite
  *   sin permisos de administrador de dispositivo, y por esa vía el despertar
  *   pasaría por la pantalla de bloqueo, que es justo lo que no queremos aquí.
  * @param prompt pregunta de envío, o null.
- * @param transcribing espera a la transcripción, previa a la pregunta, o null.
+ * @param aviso algo que no se pudo guardar y el agente tiene que saber, o null.
  */
 data class OverlayState(
     val elapsed: String? = null,
     val covered: Boolean = false,
     val prompt: PromptState? = null,
-    val transcribing: TranscribingState? = null,
+    val aviso: String? = null,
+    /** Carga en %, junto al contador (TOR línea 21, 2026-12-02); null si no se sabe. */
+    val bateria: Int? = null,
 )
+
+/** Por debajo de esto el % se pinta en rojo: el agente tiene que verlo. */
+internal const val BATERIA_BAJA = 20
+
+/** Texto de la batería bajo el contador, o null si el valor no es válido. */
+internal fun textoBateria(porcentaje: Int?): String? =
+    porcentaje?.takeIf { it in 0..100 }?.let { "BAT $it%" }
 
 // ── Medidas ───────────────────────────────────────────────────────────────────
 // El panel de la unidad mide ~3 cm de lado. Como es cuadrado, el giro no cambia
@@ -145,7 +142,7 @@ fun RecordingOverlay(
     Box(Modifier.fillMaxSize()) {
         // Orden = profundidad: panel de buffer al fondo, contador y capa de
         // reposo encima, y la pregunta por encima de todo.
-        if (panel != null && state.prompt == null && state.transcribing == null) {
+        if (panel != null && state.prompt == null && state.aviso == null) {
             Rotated(rotationDegrees) {
                 ControlPanel(state = panel, onSos = onSos)
             }
@@ -155,6 +152,8 @@ fun RecordingOverlay(
             Rotated(rotationDegrees) {
                 Column(Modifier.align(Alignment.TopStart).padding(10.dp)) {
                     ElapsedBadge(text)
+                    // En su propia línea: junto al contador no cabe en los ~3 cm del panel.
+                    textoBateria(state.bateria)?.let { BatteryBadge(it, state.bateria!! < BATERIA_BAJA) }
                     OfficerBadge(officer)
                 }
             }
@@ -164,9 +163,9 @@ fun RecordingOverlay(
             Box(Modifier.fillMaxSize().background(Color.Black))
         }
 
-        state.transcribing?.let { t ->
+        state.aviso?.let { texto ->
             Rotated(rotationDegrees) {
-                TranscribingNotice(t)
+                Aviso(texto)
             }
         }
 
@@ -216,6 +215,18 @@ private fun ElapsedBadge(text: String, modifier: Modifier = Modifier) {
         // Sombra para que se lea sobre cualquier escena que esté grabando.
         style = TextStyle(shadow = Shadow(color = Color.Black, blurRadius = 6f)),
         modifier = modifier,
+    )
+}
+
+@Composable
+private fun BatteryBadge(text: String, baja: Boolean) {
+    Text(
+        text = text,
+        color = if (baja) REC_RED else Color.White,
+        fontSize = OFFICER_TEXT_SIZE.asFixedSp(),
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Bold,
+        style = TextStyle(shadow = Shadow(color = Color.Black, blurRadius = 6f)),
     )
 }
 
@@ -301,47 +312,18 @@ private fun UploadPrompt(state: PromptState, onAnswer: (Boolean) -> Unit) {
     }
 }
 
-/**
- * "Transcribing…" entre la parada y la pregunta de envío. Sin botones: no hay nada
- * que decidir todavía, y el texto se lee en el teléfono, no aquí.
- */
+/** Sin botones: se quita con un toque en cualquier sitio. */
 @Composable
-private fun TranscribingNotice(state: TranscribingState) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(SCRIM)
-            .padding(PROMPT_PADDING),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
+private fun Aviso(texto: String) {
+    Box(
+        Modifier.fillMaxSize().background(SCRIM).padding(PROMPT_PADDING),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = "Transcribing…",
+            text = texto,
             color = Color.White,
-            fontSize = QUESTION_TEXT_SIZE.asFixedSp(),
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = state.label,
-            color = FILENAME_GREY,
             fontSize = FILENAME_TEXT_SIZE.asFixedSp(),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = state.percent?.let { "$it%" } ?: "…",
-            color = Color.White,
-            fontSize = QUESTION_TEXT_SIZE.asFixedSp(),
-            fontFamily = FontFamily.Monospace,
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "Upload question in ${state.secondsLeft}s",
-            color = HINT_GREY,
-            fontSize = HINT_TEXT_SIZE.asFixedSp(),
+            fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
         )
     }
@@ -396,7 +378,7 @@ private fun PreviewPromptExpiring() = RecordingOverlay(
 @Preview(name = "3 · Grabando", widthDp = PANEL_DP, heightDp = PANEL_DP)
 @Composable
 private fun PreviewRecording() = RecordingOverlay(
-    state = OverlayState(elapsed = "● REC  00:12:34"),
+    state = OverlayState(elapsed = "● REC  00:12:34", bateria = 64),
     onAnswer = {},
     rotationDegrees = 0f,
 )
@@ -406,14 +388,6 @@ private fun PreviewRecording() = RecordingOverlay(
 private fun PreviewPromptRotated() = RecordingOverlay(
     state = OverlayState(prompt = PromptState("INC_20260823_181500", 30)),
     onAnswer = {},
-)
-
-@Preview(name = "6 · Transcribiendo antes de la pregunta", widthDp = PANEL_DP, heightDp = PANEL_DP)
-@Composable
-private fun PreviewTranscribing() = RecordingOverlay(
-    state = OverlayState(transcribing = TranscribingState("INC_000032", 42, 61)),
-    onAnswer = {},
-    rotationDegrees = 0f,
 )
 
 @Preview(name = "5 · En buffer (panel sobre el anillo)", widthDp = PANEL_DP, heightDp = PANEL_DP)

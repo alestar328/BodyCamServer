@@ -75,7 +75,28 @@ Location: /files/b45f9df9176a4d709a17ba40523851ae
 ```
 
 `Location` may be relative or absolute; the client resolves it against the base
-URL. It is opaque to the client — any stable, unguessable id works.
+URL. Its path is opaque to the client — any stable, unguessable id works.
+
+**Same origin (2026-11-29).** The bearer token only goes to the origin of
+`base_url`. The resolved URL must have the same scheme, host (case-insensitive)
+and effective port (443 for `https`, 80 for `http` when not given), and no user
+or password in it.
+
+- It applies to the `Location` of the `POST`, to a stored session URL, and to
+  every request of the session (`HEAD`, `PATCH` or its `POST` override, and
+  `GET /status`). The client does not follow redirects.
+- On a mismatch the client sends **neither the token nor any data** to that URL.
+  A stored session of an **unfinished** upload with another origin is dropped
+  and a new one is created at `base_url`. If a new `Location` has another origin, that attempt fails: the
+  URL is not stored, nothing is marked as delivered, the token is not dropped,
+  and the upload is retried later.
+- If the piece is **already delivered** and its stored session URL has another
+  origin, the client does not ask for `/status`, does not upload the piece
+  again, and keeps both the local file and its upload record. Cost: after a
+  change of domain, those files stay on the device without a receipt.
+- A refused `/status` is not a missing answer: it never counts as delivered.
+- The server must return a `Location` on the public origin the client uses.
+  Nexus returns a relative one (`/files/<id>`), which always complies.
 
 ### 3.2 Ask — `HEAD <session>`
 
@@ -233,9 +254,61 @@ meanwhile every undelivered incident shows that reason in `UPLOAD_LIST`.
 The lent token survives a Bluetooth drop: it lives until it expires, the phone
 sends `TOKEN_CLEAR`, the backend rejects it, or a different phone authenticates.
 
+### 5.4 Upload progress: unit → phone (since 2026-12-02)
+
+The officer asked to see, on the phone, which incident is uploading, how far it
+is, and whether something went wrong. The unit's own screen shows one line for
+the current upload. The full list stays on the phone.
+
+| Direction | Line | Meaning |
+|---|---|---|
+| unit → phone, unsolicited | `UPLOAD_PROGRESS:INC_000032:45:uploading` | How the upload of that incident is going. Sent on every change of state, and every 5 points while uploading. Only if a phone is connected. |
+| unit → phone, unsolicited | `UPLOAD_PROGRESS:INC_000032:45:retrying:network` | Same line, with a reason as the 5th field when there is one. |
+| unit → phone, in `UPLOADS:[…]` | `"upload_state":"uploading","progress":45,"upload_error":""` | Three new fields in every `UPLOAD_LIST` entry. They give the same state for the incident being uploaded, or the last result since the app started. Otherwise they are `""`, `0` and `""`. Additive: ignore them if unknown. |
+
+- `progress` is 0 to 100. It counts the **evidence video** (`kind=evidence`), which
+  is almost all the weight. The manifest (and a proxy, if any) go first, at 0 %.
+- States:
+
+  | State | Meaning |
+  |---|---|
+  | `closing` | Since 2026-12-02. The incident is being closed on the unit (join, encrypt, manifest): nothing to upload yet. Always `0`. Followed by `uploading`, or by `failed` with `close_failed`. If the unit powers off while closing, it sends `closing` again on the next start; until then the phone keeps showing the last line, and `UPLOAD_LIST` on the next connection says where it is. |
+  | `uploading` | The upload is running. |
+  | `retrying` | An attempt failed and the unit is waiting before the next one. |
+  | `paused` | The unit is giving the network to something else. |
+  | `waiting_charge` | Since 2026-12-02. Battery below 25 % and not charging: the upload waits between chunks until the unit is plugged in or back at 30 %. Reason `low_battery`. The officer should charge the unit. |
+  | `delivered` | The upload has finished. |
+  | `cancelled` | The officer cancelled it (§5.3). |
+  | `rejected` | The backend refused it, as in §5.2. `UPLOAD_REJECTED` is still sent. |
+  | `failed` | The unit gave up for now. The video stays on the unit and goes out again on the next app start, token or boot. |
+
+- A `paused` or `waiting_charge` upload resumes by itself, with no command. `upload_error` in `UPLOADS` is always the same value as the 5th field of the last `UPLOAD_PROGRESS` line for that incident, or `""` when that line had none.
+- Reasons are lowercase `[a-z0-9_]`, 40 characters at most, and never contain `:`:
+
+  | Reason | Meaning |
+  |---|---|
+  | `network` | Connection or timeout problem. |
+  | `server_error` | The server answered `5xx`. |
+  | `error` | Any other error. |
+  | `retries_exhausted` | Only with `failed`. |
+  | `integrity_failed` | Only with `failed`. |
+  | `close_failed` | Only with `failed`, since 2026-12-02. The incident could not be closed on the unit (join or manifest failed, or the close was cut too many times). It stays on the unit for manual review and is not uploaded. |
+  | `low_battery` | Only with `waiting_charge`, since 2026-12-02. |
+  | `sos`, `ptt`, `live` | Only with `paused`: SOS video, push-to-talk on air, or the supervision live view. |
+  | §5.2 codes | Only with `rejected`. |
+
+  A phone must accept reasons it does not know.
+- **SOS, PTT and the live view are never blocked by an upload.** They go through
+  Agora on the same uplink, so the upload **pauses between chunks** while any of
+  them is on, and resumes alone afterwards. Nothing is cancelled and nothing is
+  lost: the tus session keeps what was sent. Recording a new incident does not
+  pause anything, because it is local.
+- The state lives in memory. After an app restart the phone only sees `""`
+  until the next attempt. `pending` (§5.3) still says what is left to deliver.
+
 ---
 
-## 6. Up to four uploads per incident, in this order
+## 6. The uploads of an incident
 
 1. **`manifest.json`** (`kind=manifest`, a few KB) — segment timeline, pre-roll
    window, trigger offset, officer identity, both hashes, and the crypto block.
@@ -249,15 +322,20 @@ sends `TOKEN_CLEAR`, the backend rejects it, or a different phone authenticates.
 3. **The evidence file** (`kind=evidence`) — the `.fev`, or the plaintext MP4 if
    encryption failed. Since 2026-09-11 it is **not re-encoded**: no officer
    label, exactly what the camera wrote.
-4. **The transcript** (`kind=transcript`, a few KB, FEVD-encrypted JSON) —
-   speech-to-text of the evidence audio, linked by `transcript_of`. Despite the
-   number, it is **independent of 1–3**: it is uploaded as soon as it is made,
-   usually **before** them, and also when the officer declines to upload the
-   video — so expect transcripts whose evidence arrives much later or never.
-   Full contract and flow: `docs/TRANSCRIPT-FORMAT.md` §6.
 
 All are tied together by `incident_id`. An incident with a manifest and no
 evidence is an upload still in flight — expected, not an error.
+
+**The transcript** (`kind=transcript`, since 2026-10-02, both apps) is outside
+that order. Each device transcribes the audio of its own recordings with Whisper
+when they close, and uploads the FEVD-encrypted JSON **as soon as it is ready,
+also when the officer declines to upload the video**. On the phone it goes
+before the video. On the bodycam transcription is slow and often finishes after
+the video has gone. It is linked to its recording by `transcript_of`, never by
+order of arrival. **Since 2026-11-29 (installed and partly tested
+on one unit: see CHANGELOG; units without it keep the previous rules):** when the
+officer is asked, nothing of the incident (not even the transcript) is uploaded
+without a "Yes" or `UPLOAD_RESUME`. Full contract: `docs/TRANSCRIPT-FORMAT.md` (§6).
 
 ---
 

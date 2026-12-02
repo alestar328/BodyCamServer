@@ -35,6 +35,12 @@ object EvidenceRetention {
             Log.d(TAG, "$incidentId: sin recibo que autorice el borrado — se conserva el claro")
             return
         }
+        // El recibo es de un .fev, no del incidente: con una subida parcial autorizaría
+        // a borrar también los trozos que nunca salieron (INC_000049).
+        EvidenceStore.retencion(incidentId)?.let {
+            Log.e(TAG, "$incidentId: retenido ($it) — se conserva el claro")
+            return
+        }
         if (Transcriber.necesitaElVideo(incidentId)) {
             Log.d(TAG, "$incidentId: la transcripción aún lee el vídeo — se borrará más tarde")
             return

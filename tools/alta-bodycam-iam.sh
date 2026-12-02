@@ -214,7 +214,17 @@ PY
         fallo "el certificado no lo firma la CA de dispositivos que vino con el"; return 1
     fi
 
+    # Copia de la respuesta del backend ANTES de nada: si la instalacion falla, el
+    # backend ya tiene la unidad dada de alta (repetir da 409) y sin esto el
+    # certificado se perderia con el directorio temporal (22-nov-2026).
+    mkdir -p "$REGISTRO/respuestas"
+    cp "$dir/respuesta.json" "$REGISTRO/respuestas/$bwc-$(date -u +%Y%m%dT%H%M%SZ).json"
+
     # 3. Certificado y anclas a la unidad. Ella comprueba la posesion de la clave.
+    # Con la app viva, MainActivity queda parada detras de RecordingActivity (el
+    # anillo) y el intent se encola sin atenderse: se cierra la app para que la
+    # orden entre por onCreate, como la del paso 1.
+    adb -s "$serial" shell am force-stop "$PKG_BWC"
     adb -s "$serial" logcat -c
     adb -s "$serial" shell am start -n "$PKG_BWC/.MainActivity" \
         --es bwc_cert "$(b64 "$dir/bwc.crt")" \

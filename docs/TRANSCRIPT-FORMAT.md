@@ -7,8 +7,9 @@
 (bodycam unit) and `AeriaNexusPrototype` (phone) produce **exactly this file**,
 so the backend parses one format whichever device recorded the video.
 
-Related: `docs/UPLOAD-PROTOCOL.md` (how it is uploaded, `kind=transcript`) and
-`docs/CRYPTO-FORMAT.md` (FEVD v1, how it is encrypted).
+Related: `upload-protocol.md` (how it is uploaded, `kind=transcript`),
+`crypto-format.md` (FEVD v1, how it is encrypted) and `insights-schema.md`
+(where the backend's own analysis, `source.provider: whisper`, will land).
 
 ---
 
@@ -99,7 +100,7 @@ it is the first thing the backend gets about an incident.
 | `status` | string | See §4. |
 | `error` | string \| null | Short reason when `status=failed`. |
 | `language` | string \| null | **ISO 639-1** code as detected (`es`, `en`, `ca`…). `null` if nothing was detected. |
-| `language_probability` | number \| null | 0–1, Whisper's confidence in `language`. Low values on short or noisy clips are normal — the language can be wrong. |
+| `language_probability` | number \| null | 0–1, Whisper's confidence in `language`. Low values on short or noisy clips are normal — the language can be wrong, **even with a high value**: never use it to accept or reject a transcript. On the bodycam (change of 2026-11-29; installed on one unit; two results, not enough to show it improves detection) it is the average over up to three windows, weighted by how much speech each one has. |
 | `text` | string | All segments joined by a space. Convenience for full-text search. |
 | `segments[]` | array | In order, non-overlapping, may have gaps (silence). |
 | `segments[].id` | int | 0-based, consecutive. |
@@ -136,8 +137,10 @@ HH:MM:SS,mmm --> HH:MM:SS,mmm      (start, end; "." instead of "," for WebVTT)
 
 ## 6. When it arrives
 
-**First, and on its own — before the video, and whether or not the video is
-ever uploaded.** The flow on both apps is:
+**On its own, as soon as it is ready, and whether or not the video is ever
+uploaded.** It never waits for the officer's answer. On the phone it goes before
+the video; on the bodycam it may arrive after it (see "Bodycam" below). The
+flow on the phone is:
 
 1. The recording closes.
 2. The device transcribes its audio (a loading indicator on screen).
@@ -149,10 +152,60 @@ ever uploaded.** The flow on both apps is:
    the device and is uploaded later — when the unit connects or the officer
    decides — and is stored as evidence then.
 
-On the bodycam, transcription is slow (roughly the length of the recording, or
-more). If it is not finished within a cap, the officer is asked about the video
-anyway and the transcript is sent when it is ready; in that case it may arrive
-after the video.
+**Bodycam (requested by the user 2026-11-29; coded, not installed).** Units
+without this change keep the previous flow: the four steps above, with the
+question shown after 90 s at most even if the transcript is not ready.
+
+1. When the recording stops and the officer has to be asked, the question is
+   shown **at once**. It does not wait for the video to be joined or for the
+   transcript, and there is no "Transcribing…" screen. The officer has 30 s; no
+   answer counts as "No", and so does starting another recording while the
+   question is open. Stops that do not ask still upload on their own.
+2. Once the video is joined, the transcript is made in the background. It is
+   queued for upload as soon as it is ready, **whatever the answer**.
+3. If the answer is "Yes", the video pieces are queued once the incident is
+   closed, without waiting for the transcript. "No" means the same as in step 4
+   above.
+
+**Bodycam, "No" (decided by the user 2026-11-29; installed and partly tested on
+one unit: see CHANGELOG).** On units that have it, this replaces what this section says about "No"
+and about not waiting for the answer. Only for stops that ask. Phone recordings
+and stops that do not ask do not change. Incidents recorded before it have no
+mark and keep the previous rules.
+
+1. **Nothing is uploaded without a "Yes".** The unit saves a private "do not
+   upload" mark **before closing the incident and before showing the
+   question**. "No", no answer, another recording or a power cut leave it in
+   place. Only "Yes" or `UPLOAD_RESUME` remove it. If it cannot be removed,
+   nothing is uploaded.
+2. If the mark cannot be saved, the unit does not start closing the incident. It
+   keeps everything, uploads nothing and says so on screen. Recovery is manual.
+3. The mark stops the manifest, proxy, video **and transcript**: when they are
+   queued, when uploads resume and just before each request that sends data.
+   The transcript is still made and encrypted, and nothing is deleted. If the
+   transcript is ready before the answer, it waits.
+4. "Yes" and `UPLOAD_RESUME` remove the mark **first**. Then they queue the
+   transcript if it is ready, and the video once the incident is closed. A
+   transcript that finishes later checks the mark after it is encrypted, so it
+   cannot be left behind. Queuing it twice must not upload it twice.
+5. "No" now means **not uploaded until someone resumes it**. Connecting the
+   unit, restarting it or opening the app does not resume it.
+6. This mark is separate from the one of `UPLOAD_CANCEL`, which still does not
+   stop the transcript. In `UPLOAD_LIST` both are reported as cancelled, with no
+   new fields. `UPLOAD_RESUME` removes both. It must only be sent when the
+   officer asks for it, never automatically.
+7. The mark only stops uploads from the unit. The copy of the transcript that
+   the phone gets over Bluetooth (§7) does not change: the phone shows it and
+   must not upload it.
+
+Transcription on the bodycam is slow (one measurement: 219 s for 89.5 s of
+audio), so the transcript often arrives after the video. When pending uploads
+resume, transcripts that are ready still go first.
+
+Since 2026-11-29 the backend uses a valid transcript (`complete` or `no_speech`)
+instead of paying for Video Indexer. It waits up to `TRANSCRIPT_WAIT_SECONDS`
+(900 by default) after receiving a recording. A `failed` transcript ends the wait,
+so devices must upload it too.
 
 The backend must therefore accept:
 
@@ -160,16 +213,16 @@ The backend must therefore accept:
   `transcript_of` / `source.sha256_plain` is the SHA-256 of the plaintext of a
   video it may not have; when that video arrives, its `sha256_plain` matches.
   `incident_id`, when present, groups them as well;
-- a transcript arriving after its evidence (the bodycam cap above);
+- a transcript arriving after its evidence (usual on the bodycam, see above);
 - an incident that never gets a transcript (older app version, or `failed`
   on a device that could not even upload it).
 
 ## 7. Bodycam → phone (between the two apps, not for the backend)
 
 The officer reads transcripts **on the phone**, including those of bodycam
-recordings: the unit's 3 cm screen only shows the loading indicator and the
-video upload question. So the bodycam also hands its transcript to the paired
-phone, over the existing Bluetooth line protocol (`Protocol.kt`):
+recordings: the unit's 3 cm screen only shows the video upload question (and,
+on units without the 2026-11-29 change of §6, the loading indicator). So the bodycam also hands its transcript to the paired
+phone, over the existing Bluetooth line protocol (`Protocol.kt` in BodyCamServer):
 
 | Direction | Line | Meaning |
 |---|---|---|

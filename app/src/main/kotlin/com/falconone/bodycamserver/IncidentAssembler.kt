@@ -36,11 +36,11 @@ object IncidentAssembler {
 
     /**
      * Une los segmentos del incidente en un único MP4 con nombre de evidencia
-     * (placa_fecha_hora del primer segmento) y borra las piezas.
+     * (placa_fecha_hora del primer segmento). Las piezas se borran solo cuando el
+     * vídeo ya tiene su nombre definitivo y se ha comprobado (ver [PublicarUnido]).
      *
-     * Devuelve el fichero final, o null si algo falló — en ese caso los
-     * segmentos originales se conservan intactos: ante la duda, la evidencia
-     * nunca se toca.
+     * Devuelve el fichero final, o null si algo falló. En ese caso las piezas se
+     * conservan, en la carpeta del incidente o en `segmentos/`.
      */
     fun assemble(incidentId: String): File? {
         val segments = EvidenceStore.incidentSegments(incidentId)
@@ -51,15 +51,23 @@ object IncidentAssembler {
 
         val startMillis = EvidenceStore.startMillisOf(segments.first())
         // Un solo segmento ya es el vídeo final, con su nombre de evidencia: no hay
-        // nada que coser.
-        if (segments.size == 1) return segments[0]
+        // nada que coser, pero sí que comprobar que se puede leer.
+        if (segments.size == 1) {
+            if ((contar(segments[0])?.video ?: 0) > 0) return segments[0]
+            Log.e(TAG, "$incidentId: ${segments[0].name} no tiene vídeo legible — se conserva")
+            return null
+        }
 
         // Extensión .tmp mientras se construye: incidentSegments() y el servidor
         // HTTP solo miran .mp4, así que nadie puede listar ni subir un vídeo a
         // medio coser.
-        val work = File(EvidenceStore.incidentDir(incidentId), "assembling.tmp")
-        work.delete()
-        try {
+        val work = File(EvidenceStore.incidentDir(incidentId), EstadoIncidente.TEMPORAL)
+        if (work.exists()) {
+            // Puede ser la única copia de un cierre cortado: no se pisa.
+            Log.e(TAG, "$incidentId: ya hay un ${work.name} — no se toca nada")
+            return null
+        }
+        val escritas = try {
             remux(segments, work)
         } catch (e: Exception) {
             Log.e(TAG, "ensamblado de $incidentId falló: ${e.message} — se conservan los segmentos")
@@ -67,22 +75,63 @@ object IncidentAssembler {
             return null
         }
 
-        // Solo cuando el fichero final está completo se retiran las piezas. El
-        // primer segmento se llama igual que el resultado final, por eso se
-        // borra antes de renombrar.
-        segments.forEach { it.delete() }
         val final = File(EvidenceStore.incidentDir(incidentId), EvidenceStore.evidenceName(incidentId, startMillis))
-        return if (work.renameTo(final)) {
-            Log.d(TAG, "$incidentId ensamblado: ${final.name} (${final.length() / 1_048_576} MB)")
-            final
-        } else {
-            Log.e(TAG, "no se pudo renombrar el ensamblado de $incidentId")
-            work
+        val publicador = PublicarUnido(comprobar = { f ->
+            val leidas = contar(f)
+            if (leidas != escritas) Log.e(TAG, "$incidentId: ${f.name} tiene $leidas y se escribieron $escritas")
+            leidas == escritas
+        })
+        return when (val r = publicador.publicar(work, final, segments)) {
+            is PublicarUnido.Resultado.Hecho -> {
+                if (r.sinBorrar > 0) Log.w(TAG, "$incidentId: ${r.sinBorrar} piezas sin borrar")
+                Log.d(TAG, "$incidentId ensamblado: ${final.name} (${final.length() / 1_048_576} MB, $escritas)")
+                r.video
+            }
+            is PublicarUnido.Resultado.Fallo -> {
+                Log.e(TAG, "ensamblado de $incidentId falló: ${r.motivo} — se conservan las piezas")
+                null
+            }
         }
     }
 
-    /** Copia las muestras de todos los segmentos, en orden, a un único MP4. */
-    private fun remux(segments: List<File>, out: File) {
+    /** Muestras por pista: lo que se escribió tiene que ser lo que se lee después. */
+    private data class Muestras(val video: Int, val audio: Int)
+
+    /** Recorre [file] entero. Null si no se puede leer. */
+    private fun contar(file: File): Muestras? {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(file.absolutePath)
+            val esVideo = HashMap<Int, Boolean>()
+            for (i in 0 until extractor.trackCount) {
+                val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME) ?: continue
+                if (!mime.startsWith("video/") && !mime.startsWith("audio/")) continue
+                esVideo[i] = mime.startsWith("video/")
+                extractor.selectTrack(i)
+            }
+            val buffer = ByteBuffer.allocateDirect(1 shl 20)
+            var video = 0
+            var audio = 0
+            while (extractor.readSampleData(buffer, 0) >= 0) {
+                if (esVideo[extractor.sampleTrackIndex] == true) video++ else audio++
+                extractor.advance()
+            }
+            Muestras(video, audio)
+        } catch (e: Exception) {
+            Log.e(TAG, "${file.name} no se puede leer: ${e.message}")
+            null
+        } finally {
+            extractor.release()
+        }
+    }
+
+    /**
+     * Copia las muestras de todos los segmentos, en orden, a un único MP4. Lanza si
+     * algún segmento no aporta vídeo: el resultado tendría un hueco.
+     */
+    private fun remux(segments: List<File>, out: File): Muestras {
+        var video = 0
+        var audio = 0
         val muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         // La rotación vive en los metadatos del MP4, no en los frames: hay que
         // copiarla o el vídeo final saldría tumbado.
@@ -126,6 +175,7 @@ object IncidentAssembler {
                         }
                     }
                     if (!started) { muxer.start(); started = true }
+                    val videoAntes = video
 
                     while (true) {
                         val size = extractor.readSampleData(buffer, 0)
@@ -139,10 +189,12 @@ object IncidentAssembler {
                                 if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0)
                                     MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                             muxer.writeSampleData(track, buffer, info)
+                            if (track == videoTrack) video++ else audio++
                             segmentEndUs = maxOf(segmentEndUs, extractor.sampleTime)
                         }
                         extractor.advance()
                     }
+                    check(video > videoAntes) { "${segment.name} no tiene vídeo" }
                     // El siguiente segmento continúa donde este terminó de verdad
                     // (su duración real, no la nominal): así no hay saltos ni
                     // solapes en la línea de tiempo del vídeo final.
@@ -155,6 +207,7 @@ object IncidentAssembler {
         } finally {
             try { muxer.release() } catch (_: Exception) {}
         }
+        return Muestras(video, audio)
     }
 
     /** Rotación que el MP4 declara en sus metadatos. La usa también el proxy. */

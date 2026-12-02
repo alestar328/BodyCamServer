@@ -180,6 +180,15 @@ object DeviceOwner {
             )
         }.onFailure { Log.e(TAG, "No se pudo conceder el permiso para leer el serial", it) }
 
+        // Posición de la unidad para el STATUS (PosicionGnss). En kiosco nadie puede
+        // aceptar el diálogo; sin kiosco lo pide MainActivity al abrirse.
+        runCatching {
+            dpm.setPermissionGrantState(
+                admin, paquete, Manifest.permission.ACCESS_FINE_LOCATION,
+                DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED,
+            )
+        }.onFailure { Log.e(TAG, "No se pudo conceder el permiso de ubicación", it) }
+
         esconderAppsDelFabricante(dpm, admin, context)
 
         Log.i(TAG, "Políticas aplicadas (anclaje pedido: ${kioscoPedido(context)})")
