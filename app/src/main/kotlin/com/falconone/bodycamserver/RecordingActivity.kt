@@ -816,6 +816,12 @@ class RecordingActivity : ComponentActivity() {
         incidentId = id
         triggerMillis = now
         recordingStartElapsed = SystemClock.elapsedRealtime()
+        // Posición asociada a la grabación (TOR 172): el receptor va encendido
+        // mientras se graba, haya teléfono o no.
+        RecorridoIncidente.empezar(
+            id, EvidenceStore.privateDir(id), SystemClock.elapsedRealtimeNanos(), PosicionGnss.ultimoFijo(),
+        )
+        PosicionGnss.arrancar(applicationContext, PosicionGnss.USO_GRABACION)
 
         val promoted = EvidenceStore.promotePreRoll(id, now, activeSegments())
 
@@ -843,6 +849,7 @@ class RecordingActivity : ComponentActivity() {
         }
         val id = incidentId ?: return
         val stopped = System.currentTimeMillis()
+        terminarRecorrido(id)
 
         // Cerrar el grabador sella la cola del incidente: lo que quede en el
         // anillo es, por definición, parte de este incidente.
@@ -875,10 +882,16 @@ class RecordingActivity : ComponentActivity() {
         // Con askUpload y sin servicio: la activity vive hasta que se responda.
     }
 
+    private fun terminarRecorrido(id: String) {
+        RecorridoIncidente.terminar(id, PosicionGnss.ultimoFijo())
+        PosicionGnss.parar(applicationContext, PosicionGnss.USO_GRABACION)
+    }
+
     private fun disarmAndFinish() {
         serviceRequested = false
         val id = incidentId
         if (state == CaptureState.RECORDING && id != null) {
+            terminarRecorrido(id)
             // Nunca perder un incidente en curso por un apagado: se ensambla y
             // sube igual, en sus hilos, aunque esta activity muera ya.
             teardownCapture()?.let { EvidenceStore.cierreFallido(id, it) }

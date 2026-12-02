@@ -24,6 +24,11 @@ object CierreIncidente {
 
     private const val INTENTOS = "cierre_intentos"
 
+    /** Si el cierre de [id] ya no se va a reanudar más: se queda en la unidad. Solo lee. */
+    fun intentosAgotados(id: String): Boolean = runCatching {
+        File(EvidenceStore.privadaSinCrear(id), INTENTOS).readText().trim().toInt() >= EstadoIncidente.MAX_INTENTOS
+    }.getOrDefault(false)
+
     private val enCurso = Collections.synchronizedSet(HashSet<String>())
     private val ejecutor = Executors.newSingleThreadExecutor()
 

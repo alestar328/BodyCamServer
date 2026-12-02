@@ -677,6 +677,8 @@ class BtServerService : Service() {
                 BodycamIdentity.bwcId(this),
                 // La posición nunca viaja en claro: sin canal v2 no va.
                 gps = if (canal != null) PosicionGnss.paraStatus() else null,
+                // Tampoco la cola: en claro, cualquiera podría decir que no queda nada por subir.
+                health = if (canal != null) SaludUnidad.paraStatus() else null,
             )
 
             Cmd.STREAM_START -> {

@@ -8,6 +8,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 private const val TAG = "FalconStore"
 
@@ -110,6 +111,23 @@ object EvidenceStore {
      * `<placa>_<yyyyMMdd>_<HHmmss>.mp4` en la evidencia ya adoptada (precisión
      * de segundo, suficiente para los offsets del manifest).
      */
+    /**
+     * Zona en la que se escriben y se leen las horas de los nombres de evidencia
+     * (`<placa>_<yyyyMMdd>_<HHmmss>`). TOR 169, 2026-12-02: con la zona del sistema,
+     * el nombre se escribía en una y se podía leer en otra, y `start_epoch_ms` del
+     * manifest salía desplazado esas horas. La zona de la W1 es automática y cambia
+     * sola: el 2-dic pasó de +08 a Asia/Dubai (+04) con el reloj UTC correcto.
+     *
+     * Filipinas (+08, sin horario de verano): es el cliente, y coincide con la zona
+     * con la que la W1 escribió todo lo anterior, así que los nombres antiguos se
+     * siguen leyendo igual. Solo afecta a los nombres: todo lo demás va en epoch o en UTC.
+     */
+    val ZONA_EVIDENCIA: TimeZone = TimeZone.getTimeZone("Asia/Manila")
+
+    /** Formato de fecha y hora de los nombres de evidencia, en [ZONA_EVIDENCIA]. */
+    fun selloDeNombre(): SimpleDateFormat =
+        SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).apply { timeZone = ZONA_EVIDENCIA }
+
     fun startMillisOf(segment: File): Long {
         val name = segment.name
         if (name.startsWith(SEGMENT_PREFIX)) {
@@ -117,7 +135,7 @@ object EvidenceStore {
         }
         val stamp = Regex("""(\d{8}_\d{6})""").find(name)?.groupValues?.get(1) ?: return 0L
         return try {
-            SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).parse(stamp)?.time ?: 0L
+            selloDeNombre().parse(stamp)?.time ?: 0L
         } catch (_: Exception) { 0L }
     }
 
@@ -131,7 +149,7 @@ object EvidenceStore {
     fun evidenceName(incidentId: String, startMillis: Long): String =
         "%s_%s%s".format(
             oficialDe(incidentId).badge,
-            SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(startMillis)),
+            selloDeNombre().format(Date(startMillis)),
             SEGMENT_SUFFIX,
         )
 
@@ -491,6 +509,12 @@ object EvidenceStore {
             put("trigger_offset_ms", triggerMillis - origin)
             put("segment_count", segments.size)
             put("segments", arr)
+
+            // Dónde estaba la unidad mientras grababa (TOR 172). En la misma línea de
+            // tiempo que los segmentos; sin ninguna posición GNSS válida no va.
+            RecorridoIncidente.bloque(
+                RecorridoIncidente.leer(privateDir(incidentId)), triggerMillis - origin,
+            )?.let { put("location", it) }
 
             // Cadena de custodia. sha256_plain identifica el vídeo con independencia
             // de cómo se haya cifrado; sha256_cipher permite verificar la subida sin

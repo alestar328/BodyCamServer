@@ -144,6 +144,8 @@ object Rsp {
     // depender del emparejamiento autenticado, que la W1 del piloto no hace.
     // gps: el objeto ya formado (PosicionGnss.paraStatus) o null para no mandarlo.
     // Solo por el canal cifrado v2: lo decide quien llama (aeria-contracts/presence.md).
-    fun status(recording: Boolean, battery: Int, storage: Long, wifi: Boolean, api: Boolean, ip: String, streaming: Boolean, preview: Boolean, armed: Boolean, captureState: String, ptt: Boolean, streamUid: Int, unitId: String, gps: String? = null) =
-        "STATUS:{\"recording\":$recording,\"battery\":$battery,\"storage_mb\":$storage,\"wifi\":$wifi,\"api\":$api,\"file_server_ip\":\"$ip\",\"file_server_port\":$FILE_SERVER_PORT,\"streaming\":$streaming,\"stream_uid\":$streamUid,\"stream_channel\":\"$AGORA_CHANNEL\",\"preview\":$preview,\"armed\":$armed,\"capture_state\":\"$captureState\",\"ptt\":$ptt,\"unit_id\":\"$unitId\"${gps?.let { ",\"gps\":$it" }.orEmpty()}}\n"
+    // health: igual, ya formado (SaludUnidad.paraStatus) y solo por v2 (presence.md,
+    // «Bodycam health», TOR 110).
+    fun status(recording: Boolean, battery: Int, storage: Long, wifi: Boolean, api: Boolean, ip: String, streaming: Boolean, preview: Boolean, armed: Boolean, captureState: String, ptt: Boolean, streamUid: Int, unitId: String, gps: String? = null, health: String? = null) =
+        "STATUS:{\"recording\":$recording,\"battery\":$battery,\"storage_mb\":$storage,\"wifi\":$wifi,\"api\":$api,\"file_server_ip\":\"$ip\",\"file_server_port\":$FILE_SERVER_PORT,\"streaming\":$streaming,\"stream_uid\":$streamUid,\"stream_channel\":\"$AGORA_CHANNEL\",\"preview\":$preview,\"armed\":$armed,\"capture_state\":\"$captureState\",\"ptt\":$ptt,\"unit_id\":\"$unitId\"${gps?.let { ",\"gps\":$it" }.orEmpty()}${health?.let { ",\"health\":$it" }.orEmpty()}}\n"
 }

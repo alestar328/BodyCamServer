@@ -5,9 +5,7 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 private const val TAG = "FalconPhotoEv"
 
@@ -50,7 +48,7 @@ object PhotoEvidence {
     @Synchronized
     fun save(data: ByteArray, oficial: Officer = AgenteDeServicio.oficial()): String? {
         val now = System.currentTimeMillis()
-        var stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(now))
+        var stamp = EvidenceStore.selloDeNombre().format(Date(now))
         // Dos fotos en el mismo segundo: se desambigua con los milisegundos.
         if (File(privateDir, "IMG_$stamp$META_SUFFIX").exists()) stamp += "_%03d".format(now % 1000)
         val id = "IMG_$stamp"

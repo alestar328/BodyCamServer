@@ -10,6 +10,34 @@ están en `SEGUIMIENTO.md` y el detalle técnico, en los mensajes de commit.
 
 ---
 
+## 2026-12-02 (10) — TOR 110: `health` en el STATUS. PROGRAMADO, SIN INSTALAR
+
+- El usuario aprobó en esta sesión el contrato acordado por las tres sesiones (presence.md, «Bodycam health»).
+- `SaludUnidad.kt` arma el objeto: charging, storage_free_mb/total_mb, pending_uploads, held_uploads + held{close_failed, declined, cancelled}, y upload{state, incident_id, progress, reason} con los estados de §5.4, o idle.
+- Va en el STATUS solo con el canal v2. Lo que no se conoce se omite. La cola se recuenta cada 30 s como mucho.
+- `CierreIncidente.intentosAgotados`: un incidente ENSAMBLADO cuyos intentos de cierre se agotaron cuenta como close_failed.
+- Tests: 153 en verde (4 nuevos en `SaludUnidadTest`). Nexus y el móvil programan su parte con este OK.
+
+## 2026-12-02 (9) — TOR 169: la hora de los nombres de evidencia ya no depende de la zona del sistema. PROGRAMADO, SIN INSTALAR
+
+- Medido en la W1 (solo lectura): el reloj UTC es correcto (como el del PC, al segundo). `auto_time=1` y `auto_time_zone=1`. La zona cambió sola el 2-dic de +08 a **Asia/Dubai (+04)**. El «desfase de 6 h» siempre fue la zona.
+- **Fallo encontrado:** los nombres `<placa>_<yyyyMMdd>_<HHmmss>` se escribían en la zona del sistema, y `startMillisOf` los leía en la zona del momento. Si la zona cambiaba entre grabar y cerrar (o al reanudar), `start_epoch_ms` del manifest y `recorded_at` de la transcripción salían desplazados.
+- Arreglo: `EvidenceStore.ZONA_EVIDENCIA = Asia/Manila` (+08, sin horario de verano) y `selloDeNombre()` para escribir y leer. También en las fotos. Los nombres anteriores (escritos a +08) se leen igual.
+- `DeviceOwner.fijarZona` (solo con kiosco): zona automática apagada y Asia/Manila. La hora automática (NTP) sigue encendida.
+- Corregida la documentación de `ajustarHora`, que partía de una premisa equivocada. No se usa.
+- Nexus ya mide el desfase del reloj en cada subida (`receipt.device_clock.skew_ms`).
+- Tests: 149 en verde (3 nuevos en `HoraEvidenciaTest`).
+- TOR 110 («Bodycam health» v2 en presence.md): confirmado con aeria-nexus, solo por v2. Falta proponérselo al usuario.
+
+## 2026-12-02 (8) — TOR 172: posición GPS en el manifest de cada grabación. PROGRAMADO, SIN INSTALAR
+
+- Orden de trabajo aprobado por el usuario: 1) probar `cd8ee58`; 2) 172; 3) 169 (hora); 4) 152 (fps); 5) 110; 6) checklist, empezando por el kiosco. También puedo crear ramas propias y hacer commits en ellas.
+- `RecorridoIncidente.kt`: guarda los fixes GNSS durante la grabación, uno cada 30 s como mucho, más el último al parar; máximo 480. Se guarda en `files/incidents/<id>/recorrido.json`. Vale una posición previa de hasta 10 min.
+- `PosicionGnss`: ahora lleva la cuenta de quién lo usa (`telefono`, `grabacion`). Mientras se graba va encendido aunque no haya teléfono.
+- Manifest: bloque opcional `location` {source: gnss, points: [{lat, lon, acc_m?, offset_ms}]}, con la línea de tiempo de los segmentos y el reloj monótono.
+- Propuesta enviada a aeria-nexus-0b para manifest-schema.md.
+- Tests: 146 en verde (6 nuevos en `RecorridoIncidenteTest`). Sin probar en la W1. Necesita el permiso de ubicación concedido.
+
 ## 2026-12-02 (7) — Estado de la W1 para producción, enviado a aeria-nexus-0b
 
 - Lo pidió el usuario en la ventana de aeria-nexus. Respondido con las memorias y lo visto hoy, sin adb.

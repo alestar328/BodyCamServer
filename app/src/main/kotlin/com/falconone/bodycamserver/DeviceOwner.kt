@@ -160,6 +160,7 @@ object DeviceOwner {
 
         restricciones(dpm, admin)
         ajustesGlobales(dpm, admin)
+        fijarZona(dpm, admin)
 
         // El servicio de accesibilidad es como se capturan las teclas físicas con
         // la pantalla apagada, y hasta ahora había que activarlo a mano en
@@ -298,10 +299,26 @@ object DeviceOwner {
     }
 
     /**
-     * Pone la hora del sistema en milisegundos de época.
+     * Zona de la unidad: la de la evidencia ([EvidenceStore.ZONA_EVIDENCIA]), fija y no
+     * automática (TOR 169, 2026-12-02). La hora automática (NTP) se deja encendida: el
+     * reloj UTC de la W1 es correcto; lo que se movía era la zona, que el 2-dic pasó sola
+     * de +08 a Asia/Dubai. `setTimeZone` exige la zona automática apagada.
+     */
+    private fun fijarZona(dpm: DevicePolicyManager, admin: ComponentName) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+        runCatching {
+            dpm.setGlobalSetting(admin, Settings.Global.AUTO_TIME_ZONE, "0")
+            dpm.setTimeZone(admin, EvidenceStore.ZONA_EVIDENCIA.id)
+        }.onSuccess { Log.i(TAG, "Zona fijada: ${EvidenceStore.ZONA_EVIDENCIA.id}") }
+            .onFailure { Log.e(TAG, "No se pudo fijar la zona", it) }
+    }
+
+    /**
+     * Pone la hora del sistema en milisegundos de época. **No usar para el «desfase»
+     * de la W1**: era la zona, no el reloj (el reloj UTC va bien), y esto apaga la
+     * hora automática. Solo para una unidad sin red cuyo reloj se haya perdido.
      *
-     * Esta unidad va **6 h por delante** del PC y hasta ahora se corregía a mano al
-     * leer los logs. `setTime` existe desde API 28, que es justo la de la unidad, y
+     * Premisa antigua, equivocada: «esta unidad va 6 h por delante del PC». `setTime` existe desde API 28, que es justo la de la unidad, y
      * exige que la hora automática esté apagada — de ahí el `AUTO_TIME` a 0.
      *
      * Sin verificar todavía en la unidad: hay firmwares que reponen su propia hora

@@ -25,8 +25,10 @@ private const val TAG = "PosicionGnss"
  * - Sin posición, o con una de más de 10 min, el campo no va. Nunca `0, 0`.
  * - Las coordenadas no se escriben en el log.
  *
- * El receptor solo va encendido mientras hay un teléfono enlazado: el `STATUS` solo
- * sale entonces, y tenerlo siempre encendido gasta batería sin que nadie lo lea.
+ * El receptor va encendido mientras hay un teléfono enlazado (el `STATUS` solo sale
+ * entonces) o mientras se graba un incidente ([RecorridoIncidente], TOR 172). Cada
+ * uno lo pide con su [arrancar] y lo suelta con su [parar]; se apaga cuando no queda
+ * nadie. Tenerlo siempre encendido gastaría batería sin que nadie lo lea.
  * La primera posición tras encenderlo puede tardar (arranque en frío, y más bajo
  * techo); hasta entonces el campo simplemente no va.
  */
@@ -38,16 +40,30 @@ object PosicionGnss {
     private const val EDAD_MAXIMA_S = 600L
     private const val INTERVALO_MS = 5_000L
 
+    const val USO_TELEFONO = "telefono"
+    const val USO_GRABACION = "grabacion"
+
     @Volatile private var ultimo: Fijo? = null
     private var escuchando = false
+    private val usos = mutableSetOf<String>()
+
+    /** La última posición recibida, válida o no; la edad la juzga quien la usa. */
+    fun ultimoFijo(): Fijo? = ultimo
+
+    /** Coordenadas utilizables: en rango, no NaN y nunca `0, 0`. */
+    fun valido(f: Fijo): Boolean =
+        !f.lat.isNaN() && !f.lon.isNaN() && f.lat in -90.0..90.0 && f.lon in -180.0..180.0 &&
+            !(f.lat == 0.0 && f.lon == 0.0)
 
     private val oyente = object : LocationListener {
         override fun onLocationChanged(l: Location) {
-            ultimo = Fijo(
+            val f = Fijo(
                 l.latitude, l.longitude,
                 if (l.hasAccuracy()) l.accuracy else null,
                 l.elapsedRealtimeNanos,
             )
+            ultimo = f
+            RecorridoIncidente.anotar(f)
         }
         override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
         override fun onProviderEnabled(provider: String) { Log.i(TAG, "GNSS activado") }
@@ -57,7 +73,8 @@ object PosicionGnss {
     /** Enciende la escucha. Sin permiso o sin receptor, solo avisa: el STATUS sigue igual. */
     @SuppressLint("MissingPermission")
     @Synchronized
-    fun arrancar(context: Context) {
+    fun arrancar(context: Context, uso: String = USO_TELEFONO) {
+        usos += uso
         if (escuchando) return
         if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             Log.w(TAG, "sin permiso de ubicación: el STATUS irá sin gps")
@@ -80,8 +97,9 @@ object PosicionGnss {
     }
 
     @Synchronized
-    fun parar(context: Context) {
-        if (!escuchando) return
+    fun parar(context: Context, uso: String = USO_TELEFONO) {
+        usos -= uso
+        if (usos.isNotEmpty() || !escuchando) return
         runCatching { (context.getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(oyente) }
         escuchando = false
         Log.i(TAG, "escucha GNSS apagada")
@@ -92,9 +110,7 @@ object PosicionGnss {
 
     /** La regla en sí, sin Android, para poder probarla. */
     internal fun campo(f: Fijo?, ahoraNanos: Long): String? {
-        if (f == null) return null
-        if (f.lat.isNaN() || f.lon.isNaN() || f.lat !in -90.0..90.0 || f.lon !in -180.0..180.0) return null
-        if (f.lat == 0.0 && f.lon == 0.0) return null
+        if (f == null || !valido(f)) return null
         val edadNanos = ahoraNanos - f.instanteNanos
         if (edadNanos < 0) return null
         val edad = edadNanos / 1_000_000_000L   // redondeo hacia abajo
