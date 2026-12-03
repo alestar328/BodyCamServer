@@ -516,6 +516,10 @@ object EvidenceStore {
                 RecorridoIncidente.leer(privateDir(incidentId)), triggerMillis - origin,
             )?.let { put("location", it) }
 
+            // Desviación del reloj de la unidad frente a Nexus (TOR 169). Las horas de
+            // arriba no se corrigen nunca: esto dice cuánto habría que corregir.
+            RelojUnidad.bloque(FalconApp.context)?.let { put("device_clock", it) }
+
             // Cadena de custodia. sha256_plain identifica el vídeo con independencia
             // de cómo se haya cifrado; sha256_cipher permite verificar la subida sin
             // tener ninguna clave. recipients dice quién puede volver a abrirlo.

@@ -10,6 +10,40 @@ están en `SEGUIMIENTO.md` y el detalle técnico, en los mensajes de commit.
 
 ---
 
+## 2026-12-03 — TOR 169 (desviación del reloj en el manifest), TOR 91 (post-grabación) y lista de prueba de la W1
+
+**Limpieza de la evidencia de prueba en la W1** (encargo de Nexus, con el OK del usuario). HECHA a las 17:13, hora de la W1.
+- Borrados 9 incidentes (INC_000051 a 059, 1,8 GB): sdcard (claro, .fev, proxy, transcripción, manifest.fev) y `files/incidents`. Borrados también los índices de descarga al PC.
+- Antes de borrar: 052 y 054-059 estaban subidos a producción con recibo; 051 y 053, `no_subir`. Ninguno cancelado, cola vacía.
+- Intactos: identity/, ciclo/evidence-key.json, shared_prefs, upload.conf y `.incident_seq` (=59, para no repetir ids en producción). El búfer se recicla solo.
+- Pendiente fuera de aquí: Nexus purga producción.
+
+**Qué instalar para la prueba de turno (5.4)** (pregunta de Nexus, respondida). Rama `dev_cifrado`: 3f71618 ya lleva 5.1, 5.2, 172 y 110. La 169 está sin commitear: commitearla e instalar ese commit, encima y sin borrar datos.
+- Comprobado en la APK de la W1: ya lleva el equivalente a 3f71618 (instalada el 2-dic a las 22:17 CET). Solo le falta `RelojUnidad`.
+- La ubicación está concedida y la W1 no es device owner. Las subidas van ACTIVAS a producción. La lista de comprobación del turno se envió a Nexus para `prueba-de-turno.md`.
+
+**169, reloj.** PROGRAMADO, SIN INSTALAR. 158 tests en verde (5 nuevos en `RelojUnidadTest`).
+- La W1 no cambia su reloj. Lo pone en hora la hora automática del sistema (NTP, `auto_time=1`), y el 2-dic iba bien al segundo.
+- `RelojUnidad.kt` mide la desviación con la cabecera `Date` de Nexus, en la comprobación de conexión que ya se hace cada 30 s, así que no añade ninguna petición. Se mide después del saludo TLS. Incertidumbre: ±(500 ms + medio viaje). Pasados 60 s de desviación avisa en el log.
+- El manifest lleva un bloque nuevo, `device_clock` {source: server_date, skew_ms, uncertainty_ms, measured_age_s, auto_time}. Las horas grabadas no se corrigen nunca: lo corrige quien las muestra.
+- Sin red se conserva la última medida con su edad. Si nunca hubo medida, el bloque no va.
+- Con DeviceOwner, `fijarZona` deja además la hora automática encendida.
+- No exige cambios del móvil. Propuesta para manifest-schema enviada a aeria-nexus.
+
+**91, post-grabación:** no existe. Al parar se cierra el grabador y se sella el último segmento en el momento: 0 s después de la pulsación. La pre-grabación sigue en 20 s (lo decide el usuario).
+
+**Lista de prueba de la W1** (lista de salida, 5.1 y 5.2). Instalar desde el commit; debug, sin «Clear app storage» y Cancelar si ofrece desinstalar.
+1. Permiso de ubicación: concederlo al abrir la app.
+2. Pantalla: «BAT nn%» bajo el REC.
+3. 1080: grabar unos 30 s. El vídeo debe ser 1920x1080, no 1088.
+4. 720: elegirlo (por ahora, broadcast de debug) y grabar 30 s: 1280x720.
+5. Cierre: grabar 3-5 min y parar. «SAVING» debe durar segundos; luego «UPLOAD x%» y, en el móvil, «PREPARING ON CAMERA» y el % en UPLOADS.
+6. GPS: con el móvil conectado y en exterior, el STATUS debe llevar `gps` (puede tardar en coger posición). Grabar fuera 1-2 min y comprobar que el manifest lleva `location`.
+7. Salud: con el canal v2, el STATUS debe llevar `health` (charging, storage, pending/held, upload).
+8. Batería: `adb shell dumpsys battery unplug` y `set level 20`. Debe salir «LOW BATT x%» y `waiting_charge` en el móvil. Después, `dumpsys battery reset`.
+9. Reloj: tras 1 min con Wi-Fi, un incidente nuevo debe llevar `device_clock` en el manifest, con un skew_ms pequeño.
+10. Nombres: el vídeo debe llevar en el nombre la hora de Filipinas aunque la W1 esté en otra zona.
+
 ## 2026-12-02 (10) — TOR 110: `health` en el STATUS. PROGRAMADO, SIN INSTALAR
 
 - El usuario aprobó en esta sesión el contrato acordado por las tres sesiones (presence.md, «Bodycam health»).

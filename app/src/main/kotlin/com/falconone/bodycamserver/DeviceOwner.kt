@@ -308,6 +308,8 @@ object DeviceOwner {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
         runCatching {
             dpm.setGlobalSetting(admin, Settings.Global.AUTO_TIME_ZONE, "0")
+            // La hora automática (NTP), encendida: es lo que mantiene el reloj en hora.
+            dpm.setGlobalSetting(admin, Settings.Global.AUTO_TIME, "1")
             dpm.setTimeZone(admin, EvidenceStore.ZONA_EVIDENCIA.id)
         }.onSuccess { Log.i(TAG, "Zona fijada: ${EvidenceStore.ZONA_EVIDENCIA.id}") }
             .onFailure { Log.e(TAG, "No se pudo fijar la zona", it) }

@@ -137,8 +137,13 @@ class BtServerService : Service() {
             conn.requestMethod = "HEAD"
             conn.connectTimeout = 5_000
             conn.readTimeout = 5_000
+            conn.useCaches = false
             conn.connect()
+            // Tras el saludo TLS: solo cuenta el viaje de la petición y la respuesta.
+            val enviado = System.currentTimeMillis()
             val code = conn.responseCode
+            // De paso, la desviación del reloj contra Nexus (TOR 169): no cuesta otra petición.
+            RelojUnidad.medir(enviado, System.currentTimeMillis(), conn.date)
             conn.disconnect()
             code in 200..499  // any response means server is up
         } catch (e: Exception) {
