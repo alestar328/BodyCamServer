@@ -47,6 +47,18 @@ class DecisionesTor7DicTest {
         assertFalse(b.has("profile"))
     }
 
+    @Test fun `STATUS en la post-grabacion dice recording false y post_roll_s`() {
+        fun st(rec: Boolean, post: Int) = JSONObject(
+            Rsp.status(rec, 50, 1, false, false, "", false, false, true, "RECORDING", false, 1, "BWC-X", postRollS = post)
+                .removePrefix("STATUS:").trim(),
+        )
+        val enPost = st(false, 27)
+        assertFalse(enPost.getBoolean("recording"))
+        assertEquals(27, enPost.getInt("post_roll_s"))
+        assertFalse(st(true, 0).has("post_roll_s"))
+        assertEquals(0, RecordingActivity.postRollRestanteS())
+    }
+
     // ── TOR 1 ──
 
     @Test fun `REC_PROFILE guarda el perfil y repetirlo es OK`() {

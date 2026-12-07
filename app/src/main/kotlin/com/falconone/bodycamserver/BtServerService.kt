@@ -669,7 +669,8 @@ class BtServerService : Service() {
             }
 
             Cmd.STATUS -> Rsp.status(
-                RecordingActivity.isRecording,
+                // En la post-grabación la parada ya se pulsó: recording=false + post_roll_s.
+                RecordingActivity.isRecording && RecordingActivity.postRollRestanteS() == 0,
                 hw.batteryLevel(this),
                 hw.storageMb(),
                 cachedWifiOk,
@@ -686,6 +687,7 @@ class BtServerService : Service() {
                 gps = if (canal != null) PosicionGnss.paraStatus() else null,
                 // Tampoco la cola: en claro, cualquiera podría decir que no queda nada por subir.
                 health = if (canal != null) SaludUnidad.paraStatus() else null,
+                postRollS = RecordingActivity.postRollRestanteS(),
             )
 
             Cmd.STREAM_START -> {

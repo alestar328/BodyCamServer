@@ -80,6 +80,20 @@ class RecordingActivity : ComponentActivity() {
         /** Post-grabación (TOR 91, decisión del 7-dic-2026): al parar se sigue grabando esto. */
         const val POST_ROLL_MILLIS = 30_000L
 
+        /** Fin de la post-grabación en curso (elapsedRealtime), o 0 si no hay. */
+        @Volatile private var postRollHastaMs = 0L
+
+        /**
+         * Segundos que faltan para sellar, o 0. Con más de 0, el STATUS dice
+         * `recording: false` y `post_roll_s` (transport.md §4.4): la parada ya se pulsó.
+         */
+        fun postRollRestanteS(): Int {
+            val hasta = postRollHastaMs
+            if (hasta == 0L) return 0
+            val ms = hasta - SystemClock.elapsedRealtime()
+            return if (ms <= 0) 1 else ((ms + 999) / 1000).toInt()
+        }
+
         /** Solo aviso de repintado para MainActivity. Separado de ACTION_STOP a
          *  propósito: si viajara en ACTION_STOP, nuestro propio receptor lo
          *  leería como una orden de detener. */
@@ -814,6 +828,7 @@ class RecordingActivity : ComponentActivity() {
         postRoll?.let {
             mainHandler.removeCallbacks(it)
             postRoll = null
+            postRollHastaMs = 0L
             incidentId?.let { id -> EvidenceStore.anotarParada(id, null) }
             Log.i(TAG, "REC durante la post-grabación de $incidentId: se sigue grabando")
             notifyStateChanged()
@@ -878,8 +893,9 @@ class RecordingActivity : ComponentActivity() {
                 return
             }
             EvidenceStore.anotarParada(id, System.currentTimeMillis())
-            val sellar = Runnable { postRoll = null; sellarIncidente(askUpload) }
+            val sellar = Runnable { postRoll = null; sellarIncidente(askUpload); postRollHastaMs = 0L }
             postRoll = sellar
+            postRollHastaMs = SystemClock.elapsedRealtime() + POST_ROLL_MILLIS
             mainHandler.postDelayed(sellar, POST_ROLL_MILLIS)
             Log.i(TAG, "$id: parada pulsada — post-grabación de ${POST_ROLL_MILLIS / 1000} s")
             notifyStateChanged()
@@ -958,6 +974,7 @@ class RecordingActivity : ComponentActivity() {
         serviceRequested = false
         // Un apagado no espera a la post-grabación: se sella ya, con lo que haya.
         postRoll?.let { mainHandler.removeCallbacks(it); postRoll = null }
+        postRollHastaMs = 0L
         val id = incidentId
         if (state == CaptureState.RECORDING && id != null) {
             terminarRecorrido(id)
