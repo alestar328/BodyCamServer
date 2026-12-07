@@ -50,11 +50,12 @@ object EvidenceStore {
     /**
      * Ventana que el anillo garantiza tener disponible al pulsar grabar.
      *
-     * 20 s por requisito de producto (2026-08-23). Como el corte se redondea a
-     * segmento entero (~15 s cada uno), el pre-roll real entregado está entre
-     * 20 y 35 s — siempre de más, nunca de menos.
+     * 30 s por decisión del usuario del 7-dic-2026 (TOR 91; antes, 20 s desde el
+     * 23-ago). Como el corte se redondea a segmento entero (~15 s cada uno), el
+     * pre-roll real entregado está entre 30 y 45 s — siempre de más, nunca de menos.
+     * El real va en el manifest (`recording.pre_record_s`).
      */
-    const val PRE_ROLL_MILLIS = 20_000L
+    const val PRE_ROLL_MILLIS = 30_000L
 
     /**
      * Tope duro de segmentos en el anillo. El recorte normal es temporal; este
@@ -264,6 +265,47 @@ object EvidenceStore {
         runCatching { File(privateDir(incidentId), OFFICER_NAME).writeText(json.toString(2)) }
             .onFailure { Log.e(TAG, "$incidentId: no se pudo guardar el agente: ${it.message}") }
     }
+
+    // ── Ajustes de la grabación: perfil y parada (TOR 1 y 91, 7-dic-2026) ─────
+
+    private const val GRABACION_NAME = "grabacion.json"
+
+    private fun leerGrabacion(incidentId: String): JSONObject =
+        runCatching { JSONObject(File(privateDir(incidentId), GRABACION_NAME).readText()) }.getOrElse { JSONObject() }
+
+    private fun escribirGrabacion(incidentId: String, cambio: JSONObject.() -> Unit) {
+        runCatching {
+            val json = leerGrabacion(incidentId).apply(cambio)
+            File(privateDir(incidentId), GRABACION_NAME).writeText(json.toString())
+        }.onFailure { Log.w(TAG, "$incidentId: no se pudo anotar la grabación: ${it.message}") }
+    }
+
+    /** El perfil con el que se graba el incidente (`recording.profile`). */
+    fun anotarPerfil(incidentId: String, calidad: CalidadGrabacion.Calidad, ancho: Int, alto: Int) =
+        escribirGrabacion(incidentId) {
+            put("profile", CalidadGrabacion.wire(calidad)); put("width", ancho); put("height", alto)
+        }
+
+    /**
+     * Cuándo se pulsó parar. Con la post-grabación (TOR 91) el sello llega después:
+     * la diferencia es `recording.post_record_s`. Null = se volvió a grabar.
+     */
+    fun anotarParada(incidentId: String, pulsadaMillis: Long?) =
+        escribirGrabacion(incidentId) {
+            if (pulsadaMillis == null) remove("stop_pressed_epoch_ms") else put("stop_pressed_epoch_ms", pulsadaMillis)
+        }
+
+    /** Bloque `recording` del manifest (manifest-schema.md), con los segundos reales. */
+    internal fun bloqueGrabacion(anotado: JSONObject, preRollMs: Long, selladoMillis: Long): JSONObject =
+        JSONObject().apply {
+            anotado.optString("profile").takeIf { it.isNotBlank() }?.let { put("profile", it) }
+            if (anotado.has("width")) put("width", anotado.getInt("width"))
+            if (anotado.has("height")) put("height", anotado.getInt("height"))
+            put("pre_record_s", maxOf(0L, preRollMs) / 1000)
+            val pulsada = anotado.optLong("stop_pressed_epoch_ms", 0L)
+            // Sin pulsación anotada (apagado, cámara caída): no hubo post-grabación.
+            put("post_record_s", if (pulsada > 0) maxOf(0L, selladoMillis - pulsada) / 1000 else 0L)
+        }
 
     // ── Metadatos en almacenamiento privado (EVD-002) ─────────────────────────
     //
@@ -519,6 +561,9 @@ object EvidenceStore {
             // Desviación del reloj de la unidad frente a Nexus (TOR 169). Las horas de
             // arriba no se corrigen nunca: esto dice cuánto habría que corregir.
             RelojUnidad.bloque(FalconApp.context)?.let { put("device_clock", it) }
+
+            // Con qué ajustes se grabó: perfil y segundos reales antes y después (TOR 1 y 91).
+            put("recording", bloqueGrabacion(leerGrabacion(incidentId), triggerMillis - origin, stoppedMillis))
 
             // Qué efectos de audio (ruido, eco, ganancia) llevaba el micro (TOR 5).
             EfectosMicrofono.bloque()?.let { put("audio_processing", it) }

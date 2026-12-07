@@ -24,6 +24,7 @@ object Cmd {
     const val LEGACY_LIST   = "LEGACY_LIST"
     const val SERVICE_START = "SERVICE_START" // arma la grabación continua (anillo pre-evento)
     const val SERVICE_STOP  = "SERVICE_STOP"  // desarma y descarta el anillo
+    const val REC_PROFILE   = "REC_PROFILE"   // REC_PROFILE:1080p|720p — perfil elegido en Nexus (TOR 1), solo v2
     const val SOS_TONE      = "SOS_TONE"      // SOS_TONE:OFF|LOW|HIGH — volumen del pitido al entrar en SOS
 
     // ── Subida de evidencia ───────────────────────────────────────────────────
@@ -69,6 +70,9 @@ object Ntf {
     /** Hay transcripción nueva: el teléfono la pide con TRANSCRIPT:<id>. */
     fun transcriptReady(incidentId: String) = "TRANSCRIPT_READY:$incidentId\n"
 
+    /** Posición de la W1 para su SOS (TOR 92), detrás de BTN_STREAM_START; solo v2. */
+    fun sosPos(gpsJson: String) = "SOS_POS:$gpsJson\n"
+
     /**
      * El backend ha rechazado la credencial con la que se subía un incidente.
      * [motivo] es el `code` de iam-session.md §5.7, o `unauthorized` si no vino.
@@ -87,6 +91,9 @@ object Ntf {
 // Respuestas que envía la bodycam al teléfono
 object Rsp {
     fun ok(cmd: String) = "OK:$cmd\n"
+    /** Respuestas a REC_PROFILE (TOR 1, transport.md). */
+    fun perfilOk(perfil: String) = "REC_PROFILE_OK:$perfil\n"
+    fun perfilFallo(motivo: String) = "REC_PROFILE_FAIL:$motivo\n"
     fun error(msg: String) = "ERROR:$msg\n"
 
     /**

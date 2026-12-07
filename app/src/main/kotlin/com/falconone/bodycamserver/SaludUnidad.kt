@@ -100,6 +100,7 @@ object SaludUnidad {
             totalMb = disco?.second,
             cola = colaVigente(),
             subida = ProgresoSubida.actual,
+            perfil = runCatching { CalidadGrabacion.wire(CalidadGrabacion.actual(FalconApp.context)) }.getOrNull(),
         ).toString()
     }
 
@@ -109,8 +110,11 @@ object SaludUnidad {
         totalMb: Long?,
         cola: Cola?,
         subida: ProgresoSubida.Estado?,
+        perfil: String? = null,
     ): JSONObject {
         val o = JSONObject()
+        // El que usará la próxima grabación (TOR 1, presence.md § Recording settings).
+        perfil?.let { o.put("recording_profile", it) }
         cargando?.let { o.put("charging", it) }
         if (libreMb != null && totalMb != null && totalMb > 0 && libreMb in 0..totalMb) {
             o.put("storage_free_mb", libreMb)

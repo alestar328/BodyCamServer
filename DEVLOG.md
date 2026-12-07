@@ -10,6 +10,32 @@ están en `SEGUIMIENTO.md` y el detalle técnico, en los mensajes de commit.
 
 ---
 
+## 2026-12-07 (3) — Decisiones del usuario: TOR 91, 125/151, 1 y 92. PROGRAMADO, SIN INSTALAR
+
+Decisiones transmitidas por aeria-nexus-83. Rama `dev_production_noAIyet`. Tests: 172 en verde (9 nuevos en `DecisionesTor7DicTest`).
+
+- **91, 30 s + 30 s.** `PRE_ROLL_MILLIS` = 30 s: el real queda entre 30 y 45 s por el redondeo a segmento.
+  - Post-grabación: al pulsar parar (botón, BT o F4) se sigue grabando `POST_ROLL_MILLIS` = 30 s y después se sella. Una segunda parada durante ese rato se ignora.
+  - Volver a grabar durante la post-grabación SIGUE el mismo incidente. Un apagado o desarme sella en el momento.
+  - La pregunta «¿Enviar?» sale al sellar, es decir, 30 s después de pulsar. En pantalla se sigue viendo REC durante la post-grabación.
+  - El manifest lleva `recording` {profile, width, height, pre_record_s, post_record_s}, con los segundos reales. `grabacion.json` en la carpeta privada guarda el perfil y la hora de la pulsación.
+- **125/151, EVD-007 ENCENDIDO.** `DELETE_PLAINTEXT = true`.
+  - Se borran los .mp4 (y el JPG de una foto) solo con un recibo `accepted`, con el hash propio y FIRMADO (`kid` rcpt-… y `signature`, `ChunkedUploader.reciboFirmado`). La firma no se verifica criptográficamente: el contrato lo deja opcional.
+  - Nunca se borra un retenido ni el `.fev`. `EstadoIncidente` ya aceptaba un incidente sin .mp4 con su .fev entero.
+  - Desde esta build, por MTP y en la unidad solo quedan los .fev de lo ya entregado.
+- **1, perfil desde Nexus.** `REC_PROFILE:<1080p|720p>`, acordado con el móvil (aerianexusprototype-51) y escrito en `transport.md` §4.1.
+  - Solo v2 y con el teléfono acreditado. Respuestas `REC_PROFILE_OK` / `REC_PROFILE_FAIL` (unknown_profile, not_encrypted, not_authenticated, storage).
+  - Armada sin grabar, se rearma con el perfil nuevo (el anillo empieza de cero). Grabando, entra al acabar. `health.recording_profile` en el STATUS.
+- **92, SOS con posición.** Tras `BTN_STREAM_START` (botón F3 de la W1), solo por v2 y con un fijo de menos de 10 min, sale `SOS_POS:{gps}`. Es el mismo JSON que el `gps` del STATUS (`transport.md` §4.2).
+  - El SOS lanzado desde el panel táctil no manda BTN_STREAM_START (ya era así), así que tampoco SOS_POS: ahí el teléfono usa el último `gps` del STATUS.
+- **Para probar en la W1:**
+  1. Grabar, parar y comprobar que se graban 30 s más.
+  2. Volver a grabar durante esos 30 s: debe seguir el mismo INC.
+  3. El manifest lleva `recording` con post_record_s ≈ 30.
+  4. Tras el recibo, el .mp4 desaparece y queda el .fev.
+  5. Desde Nexus, poner 720p: la unidad se rearma y el siguiente vídeo sale a 1280x720.
+  6. SOS con el botón: en el teléfono, posición de la bodycam.
+
 ## 2026-12-07 (2) — TOR en PARTIAL: 5 (ruido) programada; guías de prueba de 21 y 23
 
 Encargo de aeria-nexus-83, pedido por el usuario. Va en la rama `dev_production_noAIyet`. Esperan a que decida el usuario: 91 (60 s), 125/151 (EVD-007) y 1 (dónde se elige 720/1080).

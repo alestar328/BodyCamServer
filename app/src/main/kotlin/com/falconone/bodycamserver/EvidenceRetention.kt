@@ -11,9 +11,9 @@ private const val TAG = "FalconRetention"
  *
  * Dos condiciones, y hacen falta las dos:
  *
- *  1. [EvidenceCrypto.DELETE_PLAINTEXT], que decide el manager y hoy es `false`;
- *  2. el recibo firmado del servidor autoriza el borrado
- *     ([ChunkedUploader.permiteBorrar], `receipt-schema.md` §5).
+ *  1. [EvidenceCrypto.DELETE_PLAINTEXT], encendido desde el 7-dic-2026 (decisión del usuario);
+ *  2. el recibo del servidor autoriza el borrado ([ChunkedUploader.permiteBorrar],
+ *     `receipt-schema.md` §5) y viene firmado ([ChunkedUploader.reciboFirmado]).
  *
  * Solo se borra el claro, nunca el `.fev`: la unidad conserva su copia cifrada.
  *
@@ -35,6 +35,10 @@ object EvidenceRetention {
             Log.d(TAG, "$incidentId: sin recibo que autorice el borrado — se conserva el claro")
             return
         }
+        if (!ChunkedUploader.reciboFirmado(receipt)) {
+            Log.w(TAG, "$incidentId: recibo sin firma — se conserva el claro")
+            return
+        }
         // El recibo es de un .fev, no del incidente: con una subida parcial autorizaría
         // a borrar también los trozos que nunca salieron (INC_000049).
         EvidenceStore.retencion(incidentId)?.let {
@@ -52,6 +56,7 @@ object EvidenceRetention {
     fun purgePhoto(photoId: String, plain: File?, receipt: JSONObject?, sha256Cipher: String) {
         if (!EvidenceCrypto.DELETE_PLAINTEXT || plain == null || !plain.isFile) return
         if (!ChunkedUploader.permiteBorrar(receipt, sha256Cipher)) return
+        if (!ChunkedUploader.reciboFirmado(receipt)) return
         borrar(photoId, plain)
     }
 

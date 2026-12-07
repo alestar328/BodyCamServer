@@ -138,6 +138,18 @@ object ChunkedUploader {
             receipt.optString("status") == "accepted" &&
             receipt.optString("sha256_received").equals(sha256Cipher, ignoreCase = true)
 
+    /**
+     * El recibo viene firmado por el servidor (`kid` y `signature`, receipt-schema.md §4).
+     * La firma no se verifica aquí: el contrato lo deja opcional al aparato (llega por
+     * TLS en la misma respuesta) y el recibo entero se guarda para el auditor. Lo que
+     * se exige para borrar el claro (EVD-007) es que sea un recibo firmado, no uno de
+     * un servidor antiguo sin firma.
+     */
+    fun reciboFirmado(receipt: JSONObject?): Boolean =
+        receipt != null &&
+            receipt.optString("kid").startsWith("rcpt-") &&
+            receipt.optString("signature").isNotBlank()
+
     /** El recibo contradice el hash propio: incidente de integridad, como `verified=false`. */
     fun falloDeIntegridad(outcome: Outcome, sha256Cipher: String): Boolean {
         if (outcome.verified == false) return true

@@ -270,6 +270,7 @@ class BtServerService : Service() {
                         Log.d(TAG, "SideKey F3 → STREAM START")
                         val ok = LivestreamService.start(context)
                         send(if (ok) Ntf.STREAM_START else Rsp.error("Agora no pudo iniciar"))
+                        if (ok) enviarPosicionDelSos()
                     }
                 }
                 KeyEvent.KEYCODE_F4 -> executor.execute {
@@ -591,6 +592,7 @@ class BtServerService : Service() {
         if (raw == Cmd.PREVIEW_TOKEN) return procesarTokenDeVisor()
         // Antes del log: LIVE_START lleva el token del canal del directo.
         if (raw.startsWith("${Cmd.LIVE_START}:") || raw.startsWith("${Cmd.LIVE_STOP}:")) return procesarDirecto(raw)
+        if (raw.startsWith("${Cmd.REC_PROFILE}:")) return procesarPerfil(raw)
 
         Log.d(TAG, "CMD: $raw")
         val parts = raw.split(":")
@@ -880,6 +882,29 @@ class BtServerService : Service() {
             AgoraCredenciales.recibirClave(raw)?.let { "AGKEY_FAIL:$it\n" }
                 ?: "AGKEY_OK\n".also { LivestreamService.revisarClave() }
         }
+    }
+
+    /**
+     * `REC_PROFILE:<1080p|720p>` (TOR 1, transport.md): el perfil que Nexus eligió para
+     * esta unidad. Solo de un teléfono acreditado y por el canal cifrado. Se guarda y
+     * se aplica desde la siguiente grabación, nunca en mitad de una.
+     */
+    private fun procesarPerfil(raw: String): String {
+        val perfil = raw.substringAfter(':').trim()
+        if (emparejamiento?.telefonoAutenticado == null) return Rsp.perfilFallo("not_authenticated")
+        if (canal == null) return Rsp.perfilFallo("not_encrypted")
+        Log.i(TAG, "CMD: REC_PROFILE:$perfil")
+        return CalidadGrabacion.ordenDelTelefono(applicationContext, perfil)?.let { Rsp.perfilFallo(it) }
+            ?: Rsp.perfilOk(perfil)
+    }
+
+    /**
+     * TOR 92: el SOS de la W1 lleva su posición GNSS. Va detrás de BTN_STREAM_START,
+     * solo por v2 y solo con un fijo de menos de 10 min; si no, el teléfono pone la suya.
+     */
+    private fun enviarPosicionDelSos() {
+        if (canal == null) return
+        PosicionGnss.paraStatus()?.let { send(Ntf.sosPos(it)) }
     }
 
     /**

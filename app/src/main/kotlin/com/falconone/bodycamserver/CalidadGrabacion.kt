@@ -38,6 +38,27 @@ object CalidadGrabacion {
 
     fun desde(texto: String?): Calidad? = Calidad.values().firstOrNull { it.texto == texto }
 
+    /** Nombre en el contrato (`1080p` / `720p`): REC_PROFILE, health y manifest. */
+    fun wire(c: Calidad): String = "${c.texto}p"
+
+    /** Desde el nombre del contrato. Null si no es ninguno de los dos. */
+    fun desdeWire(texto: String?): Calidad? = Calidad.values().firstOrNull { wire(it) == texto }
+
+    /** El perfil que corresponde a un alto visible de vídeo (720 → 720p; lo demás, 1080p). */
+    fun deAlto(altoVisible: Int): Calidad = if (altoVisible <= 720) Calidad.P720 else Calidad.P1080
+
+    /**
+     * REC_PROFILE del teléfono (TOR 1, transport.md). Guarda el perfil para la siguiente
+     * grabación y avisa a la cámara. Devuelve null si va bien o el motivo del FAIL.
+     */
+    fun ordenDelTelefono(context: Context, texto: String): String? {
+        val calidad = desdeWire(texto.trim()) ?: return "unknown_profile"
+        if (calidad == actual(context)) return null   // la misma orden: OK, nada que hacer
+        if (!fijar(context, calidad)) return "storage"
+        RecordingActivity.perfilCambiado(context)
+        return null
+    }
+
     /** Guarda la calidad para el próximo armado. False si no se pudo escribir. */
     fun fijar(context: Context, calidad: Calidad): Boolean = try {
         val tmp = File(context.filesDir, "$FICHERO.tmp")

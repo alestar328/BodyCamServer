@@ -65,10 +65,11 @@ object EvidenceCrypto {
      * hace falta para la transcripción y el proxy, y es la única copia que se
      * puede abrir en la unidad.
      *
-     * En `false` a propósito: EVD-007 (política de retención local) la decide el
-     * manager. Cuando se decida, es esta línea y nada más.
+     * EVD-007 ENCENDIDO por decisión del usuario del 7-dic-2026 (TOR 125 y 151): se
+     * borra el claro solo cuando llega el recibo FIRMADO de esa pieza, con `accepted`
+     * y el hash propio ([EvidenceRetention]). Sin recibo, se queda. Antes, `false`.
      */
-    const val DELETE_PLAINTEXT = false
+    const val DELETE_PLAINTEXT = true
 
     private const val VERSION = 1
     private const val TAG_BYTES = 16

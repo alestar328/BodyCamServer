@@ -74,6 +74,11 @@ class RecordingActivity : ComponentActivity() {
         const val ACTION_STOP    = "com.falconone.STOP_RECORDING"   // cierra el incidente
         const val ACTION_DISARM  = "com.falconone.DISARM"           // apaga el servicio entero
         const val ACTION_REC     = "com.falconone.START_RECORDING"  // inicia incidente estando armado
+        /** El perfil de grabación cambió (TOR 1): si está armado sin grabar, se rearma con él. */
+        const val ACTION_PERFIL  = "com.falconone.RECORDING_PROFILE"
+
+        /** Post-grabación (TOR 91, decisión del 7-dic-2026): al parar se sigue grabando esto. */
+        const val POST_ROLL_MILLIS = 30_000L
 
         /** Solo aviso de repintado para MainActivity. Separado de ACTION_STOP a
          *  propósito: si viajara en ACTION_STOP, nuestro propio receptor lo
@@ -150,6 +155,11 @@ class RecordingActivity : ComponentActivity() {
                 return
             }
             launch(context, recordNow = false)
+        }
+
+        /** Avisa de un perfil nuevo. Nunca cambia una grabación en curso. */
+        fun perfilCambiado(context: Context) {
+            context.sendBroadcast(Intent(ACTION_PERFIL).setPackage(context.packageName))
         }
 
         /** Apaga el servicio: cierra la cámara y descarta el anillo. */
@@ -241,6 +251,12 @@ class RecordingActivity : ComponentActivity() {
     private var incidentId: String? = null
     private var armedAtMillis = 0L
     private var triggerMillis = 0L
+
+    /** El perfil con el que está armada la cámara ahora (lo que graba el anillo). */
+    private var perfilArmado: RecordingProfile? = null
+
+    /** Post-grabación en curso: la parada ya se pulsó y se sella al vencer. */
+    private var postRoll: Runnable? = null
 
     /** Petición de grabar llegada antes de que la cámara estuviera lista. La
      *  cámara abre de forma asíncrona: en arranque en frío el incidente no
@@ -349,6 +365,7 @@ class RecordingActivity : ComponentActivity() {
                 ACTION_STOP   -> stopIncident(intent.getBooleanExtra(EXTRA_ASK_UPLOAD, false))
                 ACTION_REC    -> startIncident()
                 ACTION_DISARM -> disarmAndFinish()
+                ACTION_PERFIL -> rearmarSiCambioElPerfil()
             }
         }
     }
@@ -515,6 +532,7 @@ class RecordingActivity : ComponentActivity() {
             addAction(ACTION_STOP)
             addAction(ACTION_REC)
             addAction(ACTION_DISARM)
+            addAction(ACTION_PERFIL)
         })
 
         if (textureView.isAvailable) {
@@ -583,6 +601,7 @@ class RecordingActivity : ComponentActivity() {
             sensorOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
             applyPreviewTransform(sensorOrientation)
             val profile = RecordingProfile.choose(characteristics, CalidadGrabacion.actual(this))
+            perfilArmado = profile
             admiteMonocromo = characteristics.get(CameraCharacteristics.CONTROL_AVAILABLE_EFFECTS)
                 ?.contains(CaptureRequest.CONTROL_EFFECT_MODE_MONO) == true
             if (!admiteMonocromo) Log.w(TAG, "la cámara no ofrece efecto monocromo: el modo noche grabará en color")
@@ -791,6 +810,15 @@ class RecordingActivity : ComponentActivity() {
     }
 
     private fun startIncident() {
+        // Grabar durante la post-grabación: es el mismo incidente, que sigue.
+        postRoll?.let {
+            mainHandler.removeCallbacks(it)
+            postRoll = null
+            incidentId?.let { id -> EvidenceStore.anotarParada(id, null) }
+            Log.i(TAG, "REC durante la post-grabación de $incidentId: se sigue grabando")
+            notifyStateChanged()
+            return
+        }
         if (state != CaptureState.ARMED) {
             Log.w(TAG, "startIncident ignorado, estado=$state")
             return
@@ -809,6 +837,8 @@ class RecordingActivity : ComponentActivity() {
         EvidenceStore.marcarCierre(
             id, EstadoIncidente.Marca(EstadoIncidente.Etapa.ABIERTO, armado = armedAtMillis, disparo = now),
         )
+        // Con qué perfil se graba (manifest `recording`, TOR 1).
+        perfilArmado?.let { EvidenceStore.anotarPerfil(id, CalidadGrabacion.deAlto(it.visibleHeight), it.width, it.visibleHeight) }
 
         // Congelar el anillo antes de promover: desde este cambio de estado
         // onSegmentSealed deja de recortar y empieza a adoptar.
@@ -835,7 +865,30 @@ class RecordingActivity : ComponentActivity() {
         Log.d(TAG, "RECORDING $id — pre-roll de ${promoted.size} segmentos")
     }
 
+    /**
+     * Parar: la grabación sigue [POST_ROLL_MILLIS] y luego se sella (TOR 91). Otra
+     * parada durante ese rato no hace nada; grabar otra vez sigue el mismo incidente;
+     * un apagado ([disarmAndFinish]) sella en el momento.
+     */
     private fun stopIncident(askUpload: Boolean) {
+        if (state == CaptureState.RECORDING) {
+            val id = incidentId ?: return
+            if (postRoll != null) {
+                Log.d(TAG, "$id: parada durante la post-grabación → ignorada")
+                return
+            }
+            EvidenceStore.anotarParada(id, System.currentTimeMillis())
+            val sellar = Runnable { postRoll = null; sellarIncidente(askUpload) }
+            postRoll = sellar
+            mainHandler.postDelayed(sellar, POST_ROLL_MILLIS)
+            Log.i(TAG, "$id: parada pulsada — post-grabación de ${POST_ROLL_MILLIS / 1000} s")
+            notifyStateChanged()
+            return
+        }
+        sellarIncidente(askUpload)
+    }
+
+    private fun sellarIncidente(askUpload: Boolean) {
         if (state != CaptureState.RECORDING) {
             // No había incidente. Con la pregunta abierta esto es el rebote del
             // botón que acaba de parar: se ignora. Sin servicio pedido, es un
@@ -887,8 +940,24 @@ class RecordingActivity : ComponentActivity() {
         PosicionGnss.parar(applicationContext, PosicionGnss.USO_GRABACION)
     }
 
+    /** TOR 1: con la cámara armada y sin grabar, el perfil nuevo entra ya; grabando, al acabar. */
+    private fun rearmarSiCambioElPerfil() {
+        val armado = perfilArmado ?: return
+        if (CalidadGrabacion.deAlto(armado.visibleHeight) == CalidadGrabacion.actual(this)) return
+        if (state != CaptureState.ARMED) {
+            Log.i(TAG, "perfil nuevo: se aplicará al terminar la grabación en curso")
+            return
+        }
+        Log.i(TAG, "perfil nuevo con la cámara armada: se rearma (el anillo empieza de cero)")
+        teardownCapture()
+        state = CaptureState.IDLE
+        mainHandler.post { openCamera() }
+    }
+
     private fun disarmAndFinish() {
         serviceRequested = false
+        // Un apagado no espera a la post-grabación: se sella ya, con lo que haya.
+        postRoll?.let { mainHandler.removeCallbacks(it); postRoll = null }
         val id = incidentId
         if (state == CaptureState.RECORDING && id != null) {
             terminarRecorrido(id)
