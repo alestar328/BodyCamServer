@@ -36,6 +36,15 @@ android {
             (localProperties.getProperty("PILOTO_SIN_IDENTIDAD") ?: "false").toBoolean().toString(),
         )
 
+        // Transcripcion con Whisper en la unidad (2026-12-07, rama dev_production_noAIyet):
+        // produccion sale sin IA y Nexus no usa la transcripcion, asi que por defecto la
+        // unidad NO transcribe ni sube transcripciones. Para volver a encenderla:
+        // TRANSCRIPCION_EN_LA_UNIDAD=true en local.properties. El codigo sigue entero.
+        buildConfigField(
+            "boolean", "TRANSCRIPCION_EN_LA_UNIDAD",
+            (localProperties.getProperty("TRANSCRIPCION_EN_LA_UNIDAD") ?: "false").toBoolean().toString(),
+        )
+
         // Solo ARM: x86/x86_64 son de emulador y eran ~90 MB del APK de 217 MB que
         // el manager tenia que pasar a la unidad por Bluetooth.
         ndk {

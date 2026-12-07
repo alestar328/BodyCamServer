@@ -10,6 +10,16 @@ están en `SEGUIMIENTO.md` y el detalle técnico, en los mensajes de commit.
 
 ---
 
+## 2026-12-07 — Producción sin IA: la W1 deja de transcribir (rama `dev_production_noAIyet`)
+
+Encargo de aeria-nexus-83, pedido por el usuario: producción sale sin IA y Nexus ya no usa la transcripción.
+- Rama nueva `dev_production_noAIyet`, creada desde `96232fe` (dev_cifrado, la build recomendada para la prueba de turno). No se han tocado dev_cifrado ni main.
+- Interruptor `BuildConfig.TRANSCRIPCION_EN_LA_UNIDAD`, **false por defecto**. Para encenderlo: `TRANSCRIPCION_EN_LA_UNIDAD=true` en local.properties. No se ha borrado código.
+- Apagado: `Transcriber.enqueue` y `resumePending` no hacen nada y `necesitaElVideo` da false (una marca vieja no retiene el claro). `UploadService.startTranscript` y `uploadTranscript` no suben nada, tampoco una transcripción anterior ni un aviso ya en cola.
+- Igual que antes: grabar, cerrar, subir el vídeo, directo, SOS, GPS, STATUS y salud. En el STATUS, el campo `transcript` dice `none`. A `TRANSCRIPT:<id>` el teléfono recibe `TRANSCRIPT_ERROR:<id>:none`. El contrato de subida no cambia.
+- El modelo y whisper.cpp siguen dentro del APK (74 MB). Sacarlos lo aligeraría unos 31 MB, pero tocaría la compilación nativa; se deja para otro paso si se quiere.
+- Tests: 160 en verde (2 nuevos en SubidaTest, con la transcripción apagada). APK de debug compilado, SIN INSTALAR.
+
 ## 2026-12-03 — TOR 169 (desviación del reloj en el manifest), TOR 91 (post-grabación) y lista de prueba de la W1
 
 **Limpieza de la evidencia de prueba en la W1** (encargo de Nexus, con el OK del usuario). HECHA a las 17:13, hora de la W1.

@@ -73,10 +73,21 @@ object Transcriber {
     @Volatile private var progress = 0
     private lateinit var appContext: Context
 
+    /**
+     * Interruptor de la transcripción en la unidad (BuildConfig, ver build.gradle.kts).
+     * Apagado: no se transcribe, no se marca nada como pendiente y no se sube ninguna
+     * transcripción. El vídeo y todo lo demás siguen igual. Es `var` solo para los tests.
+     */
+    @Volatile var activa: Boolean = BuildConfig.TRANSCRIPCION_EN_LA_UNIDAD
+
     // ── API ──────────────────────────────────────────────────────────────────
 
     /** Encola la transcripción de [media], el MP4 ya ensamblado del incidente. */
     fun enqueue(context: Context, incidentId: String, media: File) {
+        if (!activa) {
+            Log.d(TAG, "$incidentId: transcripción apagada en esta build — no se transcribe")
+            return
+        }
         appContext = context.applicationContext
         try {
             File(dirOf(incidentId).also { it.mkdirs() }, PENDING).writeText(
@@ -90,6 +101,7 @@ object Transcriber {
 
     /** Relanza las transcripciones que un reinicio dejó a medias. */
     fun resumePending(context: Context) {
+        if (!activa) return
         appContext = context.applicationContext
         EvidenceStore.incidentIds()
             .filter { File(dirOf(it), PENDING).isFile }
@@ -113,7 +125,8 @@ object Transcriber {
      * vuelva a encolar, [estado] no la ve).
      */
     fun necesitaElVideo(incidentId: String): Boolean =
-        !terminada(incidentId) || File(dirOf(incidentId), PENDING).isFile
+        // Apagada, una marca de pendiente de antes no debe retener el claro para siempre.
+        activa && (!terminada(incidentId) || File(dirOf(incidentId), PENDING).isFile)
 
     /**
      * El JSON del contrato en claro: lo que se manda al teléfono (§7). Vive en el

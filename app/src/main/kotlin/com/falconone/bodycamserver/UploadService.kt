@@ -73,6 +73,8 @@ class UploadService : IntentService("FalconUploadService") {
          * (docs/TRANSCRIPT-FORMAT.md §6).
          */
         fun startTranscript(context: Context, incidentId: String) {
+            // Apagada en esta build: ni las que hubiera de antes salen (el servidor no las espera).
+            if (!Transcriber.activa) return
             if (frenado(incidentId)) return
             context.startForegroundService(
                 Intent(context, UploadService::class.java).putExtra(EXTRA_TRANSCRIPT_ID, incidentId)
@@ -550,6 +552,8 @@ class UploadService : IntentService("FalconUploadService") {
         }
         if (UploadConfig.rechazadoPor != null) return
         if (isTranscriptDelivered(incidentId)) return
+        // Apagada: tampoco sale un aviso que ya estuviera en cola.
+        if (!Transcriber.activa) return
         if (!puedeSalir(incidentId, EstadoIncidente.Salida.TRANSCRIPCION)) return
         val fev = Transcriber.sealed(incidentId) ?: run {
             Log.w(TAG, "$incidentId: transcripción sin cifrar todavía — no se sube")

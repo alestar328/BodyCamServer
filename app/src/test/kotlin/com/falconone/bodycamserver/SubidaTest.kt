@@ -99,6 +99,8 @@ class SubidaTest {
 
     @Before fun preparar() {
         AlmacenVacio.instalar()
+        // Estos tests son de la subida CON transcripción; apagada se prueba aparte.
+        Transcriber.activa = true
         app = RuntimeEnvironment.getApplication()
         raiz.deleteRecursively()
         raiz.mkdirs()
@@ -400,6 +402,31 @@ class SubidaTest {
         assertEquals(3, posts())
         todoLoQueSePuedeSubir()
         assertEquals(3, posts())
+    }
+
+    @Test fun `con la transcripcion apagada sale solo el video, aunque haya una de antes`() {
+        Transcriber.activa = false
+        cerradoYFrenado()   // con una transcripción ya cifrada en disco
+        assertTrue(NoSubir.permitir(id))
+        UploadService.encolar(app, id)
+        assertEquals("solo el vídeo", 1, encolados())
+        UploadService.startTranscript(app, id)
+        assertEquals("la transcripción no se encola", 0, encolados())
+        todoLoQueSePuedeSubir()
+        assertTrue(UploadService.isDelivered(id))
+        assertFalse(UploadService.isTranscriptDelivered(id))
+    }
+
+    @Test fun `con la transcripcion apagada no se encola ni retiene el claro`() {
+        Transcriber.activa = false
+        cerradoYFrenado(conTranscripcion = false)
+        val mp4 = File(publica, "AG.mp4").apply { writeText("video") }
+        Transcriber.enqueue(app, id, mp4)
+        assertFalse(File(Transcriber.dirOf(id), "pending.json").exists())
+        assertEquals(Transcriber.Estado.NONE, Transcriber.estado(id))
+        // Una marca de pendiente de una build anterior no retiene el claro.
+        File(Transcriber.dirOf(id).also { it.mkdirs() }, "pending.json").writeText("{}")
+        assertFalse(Transcriber.necesitaElVideo(id))
     }
 
     @Test fun `si la transcripcion acaba antes del Si la encola el Si`() {
