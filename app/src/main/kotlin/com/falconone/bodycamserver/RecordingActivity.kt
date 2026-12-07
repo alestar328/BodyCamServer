@@ -542,6 +542,8 @@ class RecordingActivity : ComponentActivity() {
                 // El panel solo se enseña en buffer: grabando mandan el contador
                 // y la capa de reposo, y con la pregunta abierta, la pregunta.
                 panel = panelState.takeIf { it.armed },
+                // En ARMED ya lo pinta el panel; grabando, la capa bajo el contador.
+                codigoLogin = panelState.codigoLogin.takeIf { !panelState.armed },
                 onAnswer = { send -> resolveUploadPrompt(send) },
                 onSos = { toggleSos() },
             )

@@ -102,6 +102,7 @@ private val QUESTION_TEXT_SIZE = 35.dp
 private val FILENAME_TEXT_SIZE = 25.dp
 private val ANSWER_TEXT_SIZE   = 20.dp
 private val HINT_TEXT_SIZE     = 20.dp
+private val LOGIN_BADGE_TEXT_SIZE = 24.dp
 private val ANSWER_HEIGHT      = 40.dp
 private val PROMPT_PADDING     = 10.dp
 
@@ -137,6 +138,8 @@ fun RecordingOverlay(
     // El agente atado ahora mismo (AgenteDeServicio): en pantalla se ve a quién sirve
     // la cámara en este instante, no a quién se atribuye el incidente en curso.
     officer: Officer = AgenteDeServicio.oficial(),
+    /** Código del login en pantalla (SesionLogin), o null. */
+    codigoLogin: String? = null,
     rotationDegrees: Float = OVERLAY_ROTATION_DEGREES,
 ) {
     Box(Modifier.fillMaxSize()) {
@@ -155,6 +158,18 @@ fun RecordingOverlay(
                     // En su propia línea: junto al contador no cabe en los ~3 cm del panel.
                     textoBateria(state.bateria)?.let { BatteryBadge(it, state.bateria!! < BATERIA_BAJA) }
                     OfficerBadge(officer)
+                    // Grabando no hay panel: el código del login va aquí (TOR 124/150),
+                    // para que un agente que reconecta pueda hacerlo sin parar.
+                    if (codigoLogin != null && state.prompt == null && state.aviso == null) {
+                        Text(
+                            text = "LOGIN ${textoCodigoLogin(codigoLogin)}",
+                            color = Color(0xFF2ECC71),
+                            fontSize = LOGIN_BADGE_TEXT_SIZE.asFixedSp(),
+                            fontWeight = FontWeight.Bold,
+                            style = TextStyle(shadow = Shadow(color = Color.Black, blurRadius = 6f)),
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }

@@ -2704,3 +2704,4 @@ adb en toda la sesión.
 - Manifest: sin cambios (sin login = UNASSIGNED + officer_user_id null).
 - Tests: SesionLoginTest (13). 188 en total, 0 fallos; assembleDebug OK. SIN INSTALAR.
 - Aparte: contestado a Nexus sobre TOR 145. La W1 ya usa la evidence_key de trust-anchors y nada supone RSA-2048.
+- Corregida la limitación (aviso del móvil): mientras graba, el código sale en la capa de grabación bajo el contador y la placa del agente («LOGIN 482 913»). La pregunta y los avisos lo tapan. 188 tests OK.
