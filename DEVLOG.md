@@ -10,6 +10,37 @@ están en `SEGUIMIENTO.md` y el detalle técnico, en los mensajes de commit.
 
 ---
 
+## 2026-12-07 (2) — TOR en PARTIAL: 5 (ruido) programada; guías de prueba de 21 y 23
+
+Encargo de aeria-nexus-83, pedido por el usuario. Va en la rama `dev_production_noAIyet`. Esperan a que decida el usuario: 91 (60 s), 125/151 (EVD-007) y 1 (dónde se elige 720/1080).
+
+**TOR 5, cancelación de ruido. PROGRAMADA, SIN INSTALAR.**
+- `EfectosMicrofono.kt` cuelga del AudioRecord de `GrabadorEvidencia`, por su sesión, NoiseSuppressor, AcousticEchoCanceler y AutomaticGainControl, si el equipo los ofrece. Es el único micro, así que el directo y la evidencia oyen lo mismo. La fuente sigue siendo MIC, no VOICE_COMMUNICATION, para no cambiar el enrutado.
+- Nunca lanza: si un efecto falla, se graba como antes. Interruptor `EfectosMicrofono.ACTIVAR`.
+- El manifest lleva `audio_processing` {source: mic, noise_suppression, echo_cancellation, auto_gain}, cada uno on / off / unavailable. Falta en manifest-schema: se pide a Nexus.
+- **Ojo:** el 2-dic, audio_flinger de la W1 mostraba `preprocessors:0`. Puede que la W1 no ofrezca ninguno: entonces el manifest dirá `unavailable` y la TOR 5 no se cumple solo con software. Se sabe al instalar, con `logcat -s FalconMic` («efectos del micro: …»).
+- Tests: 163 en verde (3 nuevos en `EfectosMicrofonoTest`).
+
+**TOR 21, cómo se demuestra (prueba de turno).** La pantalla de 3 cm se ve girada.
+1. En reposo (anillo armado): «BAT nn%» en pantalla. Comparar con `adb shell dumpsys battery` (level).
+2. Grabando: el indicador REC y, debajo, «BAT nn%», sin tapar avisos. El LED también indica la carga (80/40).
+3. Al parar: «SAVING» unos segundos, luego «UPLOAD x%» y, al terminar, «UPLOADED» durante 60 s.
+4. Batería baja: `adb shell dumpsys battery unplug` y `adb shell dumpsys battery set level 20`. Debe salir «LOW BATT 20%» y el móvil, `waiting_charge`. Después, `adb shell dumpsys battery reset`.
+5. Prueba visual: una foto de la pantalla en cada estado (reposo, REC, SAVING/UPLOAD, LOW BATT).
+
+**TOR 23, descarga por USB: pasos de la prueba de punta a punta.**
+- **Bloqueo previo:** este PC tiene Smart App Control ACTIVO (valor 1, comprobado el 7-dic) y no deja ejecutar `AeriaDescarga.exe` sin firmar. NO apagarlo sin pensarlo: en Windows 11, una vez apagado no se puede volver a encender sin reinstalar. Opciones: (a) otro PC con Windows sin Smart App Control; (b) firmar el .exe con un certificado de firma de código, que hará falta igualmente para las comisarías.
+- El .exe está al día con el código (29-nov, índice de formato 2). No usar uno anterior.
+1. En la W1, con la build instalada, grabar 1 o 2 incidentes cortos y esperar a que se cierren.
+2. Conectar la W1 por USB al PC y, en la W1, elegir «Transferencia de archivos» (MTP). Comprobar en «Este equipo» que aparece y que se ve `FalconOne/`.
+3. Comprobar que la W1 publicó el índice: `adb shell cat /sdcard/FalconOne/descarga_pc.json` debe tener «formato»: 2 y los .fev de los incidentes cerrados.
+4. Abrir `tools/descarga-pc/AeriaDescarga.exe`. Sale en la bandeja; la primera vez pregunta el disco de destino: elegir un USB externo.
+5. Esperar a la copia. En `<disco>\Evidencias Bodycam\BWC-7D6F\incidents\…` deben estar SOLO los .fev (ni .mp4 en claro ni proxies), y en `registro_descargas.csv` una línea por fichero con su hash verificado.
+6. Comprobar que en la W1 no se ha borrado nada.
+7. Desenchufar y volver a enchufar: no debe copiar otra vez lo que ya está. Con un incidente nuevo, solo el nuevo.
+8. Desenchufar el disco externo y enchufar la W1: debe volver a preguntar el destino.
+Sin probar todavía: si la W1 sale por MTP, si se ven los .fev y si llega USB_STATE para publicar el índice.
+
 ## 2026-12-07 — Producción sin IA: la W1 deja de transcribir (rama `dev_production_noAIyet`)
 
 Encargo de aeria-nexus-83, pedido por el usuario: producción sale sin IA y Nexus ya no usa la transcripción.

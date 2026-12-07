@@ -81,6 +81,7 @@ internal class GrabadorEvidencia(
     private var video: MediaCodec? = null
     private var audio: MediaCodec? = null
     private var mic: AudioRecord? = null
+    private var efectos: EfectosMicrofono.Abiertos? = null
 
     private class Muestra(val datos: ByteArray, val ptsUs: Long, val flags: Int)
 
@@ -137,6 +138,8 @@ internal class GrabadorEvidencia(
                 AudioFormat.ENCODING_PCM_16BIT, maxOf(minimo * 4, AUDIO_HZ * 2 / 2),
             ).also {
                 check(it.state == AudioRecord.STATE_INITIALIZED) { "el micro no se pudo abrir (¿lo tiene otro?)" }
+                // TOR 5: supresión de ruido y demás, si el equipo los ofrece. Nunca lanza.
+                efectos = EfectosMicrofono.activar(it.audioSessionId)
             }
             Log.d(TAG, "preparado ${perfil.label} ${perfil.bitRate / 1000} kbps + AAC ${AUDIO_HZ / 1000} kHz, " +
                 "reloj ${if (relojRealtime) "realtime" else "monotónico"}")
@@ -196,6 +199,7 @@ internal class GrabadorEvidencia(
 
     private fun liberar() {
         MicrofonoCompartido.activo = false
+        efectos?.liberar(); efectos = null   // antes que el micro, que es su sesión
         runCatching { mic?.release() }
         runCatching { video?.stop() }
         runCatching { video?.release() }
