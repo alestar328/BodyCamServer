@@ -537,6 +537,8 @@ class BtServerService : Service() {
             // camara no esta al servicio de nadie.
             binding = null
             AgenteDeServicio.soltar()
+            // Sin su teléfono, su PTT vuelve a ser el de un agente más (TOR 186/93).
+            LivestreamService.silenciarTelefonoPropio(null)
             // El token SÍ sobrevive (decisión del 9-oct): una subida larga no se para
             // por un micro-corte. Se retira cuando se acredita otro teléfono (ver
             // procesarEmparejamiento), que es cuando la unidad cambia de manos.
@@ -593,6 +595,7 @@ class BtServerService : Service() {
         // Antes del log: LIVE_START lleva el token del canal del directo.
         if (raw.startsWith("${Cmd.LIVE_START}:") || raw.startsWith("${Cmd.LIVE_STOP}:")) return procesarDirecto(raw)
         if (raw.startsWith("${Cmd.REC_PROFILE}:")) return procesarPerfil(raw)
+        if (raw.startsWith("${Cmd.PHONE_UID}:")) return procesarUidTelefono(raw)
 
         Log.d(TAG, "CMD: $raw")
         val parts = raw.split(":")
@@ -825,7 +828,9 @@ class BtServerService : Service() {
 
         val ancla = BodycamIdentity.anclasDeUsuario(this)
         return if (raw.startsWith("UNBIND")) {
-            actual.deshacer(raw, ancla, enCurso.certificadoDelTelefono)
+            actual.deshacer(raw, ancla, enCurso.certificadoDelTelefono).also {
+                if (it.startsWith("UNBIND_OK")) LivestreamService.silenciarTelefonoPropio(null)
+            }
         } else {
             actual.atender(raw, enCurso.nonce, ancla)
         }
@@ -898,6 +903,21 @@ class BtServerService : Service() {
         Log.i(TAG, "CMD: REC_PROFILE:$perfil")
         return CalidadGrabacion.ordenDelTelefono(applicationContext, perfil)?.let { Rsp.perfilFallo(it) }
             ?: Rsp.perfilOk(perfil)
+    }
+
+    /**
+     * `PHONE_UID:<uid sin signo>` (TOR 186/93, transport.md §4.3): el uid de Agora del
+     * teléfono conectado. La W1 no suena su PTT. Solo con teléfono acreditado y v2.
+     * Se olvida al caer el enlace o con UNBIND.
+     */
+    private fun procesarUidTelefono(raw: String): String {
+        val texto = raw.substringAfter(':').trim()
+        if (emparejamiento?.telefonoAutenticado == null) return Rsp.uidTelefonoFallo("not_authenticated")
+        if (canal == null) return Rsp.uidTelefonoFallo("not_encrypted")
+        val uid = Rsp.uidSinSigno(texto) ?: return Rsp.uidTelefonoFallo("bad_uid")
+        Log.i(TAG, "CMD: PHONE_UID:$texto")
+        LivestreamService.silenciarTelefonoPropio(uid)
+        return Rsp.uidTelefonoOk(texto)
     }
 
     /**

@@ -110,6 +110,34 @@ object LivestreamService {
     /** El motor, para la segunda conexión del directo de supervisión ([DirectoSupervision]). */
     fun motor(): RtcEngine? = engine
 
+    /**
+     * uid de Agora del teléfono de SU agente (`PHONE_UID`, transport.md §4.3, TOR 186/93):
+     * la W1 no suena su PTT, porque el agente ya lo oye en su teléfono. El silencio de
+     * Agora no sobrevive a salir del canal, así que se vuelve a aplicar al entrar.
+     */
+    @Volatile private var uidTelefonoPropio: Int? = null
+
+    /** Fija (o con null, olvida) el teléfono propio y aplica el silencio. */
+    fun silenciarTelefonoPropio(uid: Int?) {
+        val anterior = uidTelefonoPropio
+        uidTelefonoPropio = uid
+        pttWatchdog.execute {
+            val eng = engine ?: return@execute
+            if (anterior != null && anterior != uid) {
+                runCatching { eng.muteRemoteAudioStream(anterior, false) }
+                Log.d(TAG, "PTT del teléfono ${anterior.toUInt()} vuelve a sonar")
+            }
+            aplicarSilencioPropio()
+        }
+    }
+
+    /** Fuera del hilo de Agora. */
+    private fun aplicarSilencioPropio() {
+        val uid = uidTelefonoPropio ?: return
+        val r = runCatching { engine?.muteRemoteAudioStream(uid, true) }.getOrNull()
+        Log.d(TAG, "PTT del teléfono propio ${uid.toUInt()} silenciado en la W1 (resultado $r)")
+    }
+
     /** `key_id` con el que se entró la última vez; null = en claro. */
     @Volatile private var claveAplicada: String? = null
     private var cambioProgramado: java.util.concurrent.ScheduledFuture<*>? = null
@@ -154,6 +182,7 @@ object LivestreamService {
             override fun onJoinChannelSuccess(channel: String, uid: Int, elapsed: Int) {
                 Log.d(TAG, "Joined $channel uid=$uid en $elapsed ms (escuchando)")
                 enCanal = true
+                if (uidTelefonoPropio != null) pttWatchdog.execute(::aplicarSilencioPropio)
                 // Un SOS pedido sin red sale ahora. Fuera del hilo de Agora: publicar
                 // desde su callback lo bloquea.
                 if (sosPedido) pttWatchdog.execute { appContext?.let(::ponerSosEnElAire) }
@@ -162,6 +191,7 @@ object LivestreamService {
                 // Tras un corte de red Agora vuelve solo y conserva lo que se publicaba.
                 Log.d(TAG, "De vuelta en $channel tras un corte ($elapsed ms)")
                 enCanal = true
+                if (uidTelefonoPropio != null) pttWatchdog.execute(::aplicarSilencioPropio)
             }
             override fun onLeaveChannel(stats: IRtcEngineEventHandler.RtcStats?) {
                 Log.d(TAG, "Left channel")
@@ -190,6 +220,7 @@ object LivestreamService {
             }
             override fun onUserJoined(uid: Int, elapsed: Int) {
                 Log.d(TAG, "Entra al canal $uid")
+                if (uid == uidTelefonoPropio) pttWatchdog.execute(::aplicarSilencioPropio)
             }
             override fun onRemoteAudioStateChanged(uid: Int, state: Int, reason: Int, elapsed: Int) {
                 // 2 = DECODING: la voz de ese uid está sonando por el altavoz.

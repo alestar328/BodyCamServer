@@ -24,6 +24,7 @@ object Cmd {
     const val LEGACY_LIST   = "LEGACY_LIST"
     const val SERVICE_START = "SERVICE_START" // arma la grabación continua (anillo pre-evento)
     const val SERVICE_STOP  = "SERVICE_STOP"  // desarma y descarta el anillo
+    const val PHONE_UID     = "PHONE_UID"     // PHONE_UID:<uid sin signo> — no sonar el PTT del propio teléfono (TOR 186/93), solo v2
     const val REC_PROFILE   = "REC_PROFILE"   // REC_PROFILE:1080p|720p — perfil elegido en Nexus (TOR 1), solo v2
     const val SOS_TONE      = "SOS_TONE"      // SOS_TONE:OFF|LOW|HIGH — volumen del pitido al entrar en SOS
 
@@ -94,6 +95,16 @@ object Rsp {
     /** Respuestas a REC_PROFILE (TOR 1, transport.md). */
     fun perfilOk(perfil: String) = "REC_PROFILE_OK:$perfil\n"
     fun perfilFallo(motivo: String) = "REC_PROFILE_FAIL:$motivo\n"
+    /** Respuestas a PHONE_UID (TOR 186/93, transport.md §4.3). */
+    fun uidTelefonoOk(uid: String) = "PHONE_UID_OK:$uid\n"
+    fun uidTelefonoFallo(motivo: String) = "PHONE_UID_FAIL:$motivo\n"
+
+    /**
+     * uid de Agora escrito sin signo (como lo manda el teléfono) al Int de Agora, o
+     * null si no es un número de 1 a 4294967295.
+     */
+    fun uidSinSigno(texto: String): Int? =
+        texto.toLongOrNull()?.takeIf { it in 1L..0xFFFF_FFFFL }?.toInt()
     fun error(msg: String) = "ERROR:$msg\n"
 
     /**

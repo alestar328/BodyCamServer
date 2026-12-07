@@ -102,6 +102,20 @@ class DecisionesTor7DicTest {
         assertFalse(ChunkedUploader.reciboFirmado(null))
     }
 
+    // ── TOR 186/93 ──
+
+    @Test fun `PHONE_UID acepta el uid sin signo de Agora`() {
+        assertEquals(12345, Rsp.uidSinSigno("12345"))
+        assertEquals(-1, Rsp.uidSinSigno("4294967295"))            // 0xFFFFFFFF como Int de Agora
+        assertEquals(Int.MIN_VALUE, Rsp.uidSinSigno("2147483648"))
+        assertNull(Rsp.uidSinSigno("0"))
+        assertNull(Rsp.uidSinSigno("4294967296"))
+        assertNull(Rsp.uidSinSigno("-5"))
+        assertNull(Rsp.uidSinSigno("abc"))
+        assertEquals("PHONE_UID_OK:4294967295\n", Rsp.uidTelefonoOk("4294967295"))
+        assertEquals("PHONE_UID_FAIL:bad_uid\n", Rsp.uidTelefonoFallo("bad_uid"))
+    }
+
     // ── TOR 92 ──
 
     @Test fun `SOS_POS lleva el mismo JSON que el gps del STATUS`() {

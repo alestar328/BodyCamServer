@@ -29,6 +29,7 @@ Decisiones transmitidas por aeria-nexus-83. Rama `dev_production_noAIyet`. Tests
 - **92, SOS con posición.** Tras `BTN_STREAM_START` (botón F3 de la W1), solo por v2 y con un fijo de menos de 10 min, sale `SOS_POS:{gps}`. Es el mismo JSON que el `gps` del STATUS (`transport.md` §4.2).
   - El SOS lanzado desde el panel táctil no manda BTN_STREAM_START (ya era así), así que tampoco SOS_POS: ahí el teléfono usa el último `gps` del STATUS.
 - **STATUS en la post-grabación** (lo pidió el móvil, por el relé de las gafas): `recording: false` + `post_roll_s` con los segundos que faltan (`transport.md` §4.4). `capture_state` sigue en RECORDING. Commit aparte; 173 tests.
+- **186/93, la W1 no suena el PTT de su propio teléfono.** `PHONE_UID:<uid sin signo>`, acordado con el móvil (`transport.md` §4.3). `LivestreamService.silenciarTelefonoPropio` hace muteRemoteAudioStream y lo repite al entrar o reentrar en el canal y cuando ese uid entra. Se olvida al caer el BT o con UNBIND_OK. 174 tests.
 - **Para probar en la W1:**
   1. Grabar, parar y comprobar que se graban 30 s más.
   2. Volver a grabar durante esos 30 s: debe seguir el mismo INC.
@@ -36,6 +37,7 @@ Decisiones transmitidas por aeria-nexus-83. Rama `dev_production_noAIyet`. Tests
   4. Tras el recibo, el .mp4 desaparece y queda el .fev.
   5. Desde Nexus, poner 720p: la unidad se rearma y el siguiente vídeo sale a 1280x720.
   6. SOS con el botón: en el teléfono, posición de la bodycam.
+  7. PTT desde el teléfono del agente: la W1 no lo suena; el de otro agente, sí.
 
 ## 2026-12-07 (2) — TOR en PARTIAL: 5 (ruido) programada; guías de prueba de 21 y 23
 
