@@ -59,6 +59,11 @@ class DecisionesTor7DicTest {
         assertEquals(0, RecordingActivity.postRollRestanteS())
     }
 
+    @Test fun `en la post-grabacion la pantalla cuenta lo que falta`() {
+        assertEquals("● REC  00:01:05", RecordingActivity.textoContador(65, 0))
+        assertEquals("■ STOP IN 27s", RecordingActivity.textoContador(65, 27))
+    }
+
     // ── TOR 1 ──
 
     @Test fun `REC_PROFILE guarda el perfil y repetirlo es OK`() {

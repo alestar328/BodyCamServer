@@ -10,6 +10,12 @@ están en `SEGUIMIENTO.md` y el detalle técnico, en los mensajes de commit.
 
 ---
 
+## 2026-12-07 (4) — TOR 169 y 91: estado y cuenta atrás de la post-grabación en pantalla
+
+- **91:** durante los 30 s de post-grabación, la pantalla de la W1 cambia «● REC hh:mm:ss» por «■ STOP IN 27s». Al pulsar parar se despierta la pantalla para que el agente vea que la parada se atendió; antes seguía viéndose REC y podía pensar que no había parado. 175 tests. SIN COMMITEAR (lo hace el usuario).
+- **169:** nada nuevo que programar. `device_clock` va en el manifest desde `96232fe`, y Nexus lo usa en el rótulo (desplegado `ea60f95`).
+- **Falta comprobarlo en la W1** (hoy no está conectada por adb): con la build de `dev_production_noAIyet` instalada, un incidente nuevo debe traer `device_clock` (skew_ms pequeño) y `recording` (pre_record_s ≥ 30, post_record_s ≈ 30). Durante la post-grabación, la cuenta atrás en pantalla.
+
 ## 2026-12-07 (3) — Decisiones del usuario: TOR 91, 125/151, 1 y 92. PROGRAMADO, SIN INSTALAR
 
 Decisiones transmitidas por aeria-nexus-83. Rama `dev_production_noAIyet`. Tests: 172 en verde (9 nuevos en `DecisionesTor7DicTest`).
@@ -2659,3 +2665,19 @@ adb en toda la sesión.
    sigan cuadrando.
 
 ---
+
+## 2026-12-07 (5) — Login de la W1 (TOR 124/150): paso 1
+
+- Nexus avisa de que el usuario aprobó el plan de PIN más código; se puede programar con la exigencia apagada.
+- Nombres propuestos al móvil:
+  - LOGIN_START / LOGIN_SHOWN / LOGIN_NOT_NEEDED / LOGIN_CODE / LOGIN_OK / LOGIN_FAIL / LOGOUT / LOGIN_EXPIRED;
+  - "login" y "login_s" en STATUS;
+  - ERROR:login_required;
+  - 401 en el 8080.
+- Falta que el móvil conteste antes de escribir transport.md §4.5.
+- Rama pendiente de decidir: main va atrasada (d4a4709); se propone dev_login_w1 desde dev_production_noAIyet.
+- Contrato acordado con el móvil y Nexus y escrito en aeria-contracts: transport.md §4.5 y CHANGELOG (8).
+  - Rama dev_login_w1.
+  - STATUS completo antes del login.
+  - Otro teléfono sustituye la sesión.
+  - Sin campo nuevo en el manifest.

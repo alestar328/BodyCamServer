@@ -80,6 +80,15 @@ class RecordingActivity : ComponentActivity() {
         /** Post-grabación (TOR 91, decisión del 7-dic-2026): al parar se sigue grabando esto. */
         const val POST_ROLL_MILLIS = 30_000L
 
+        /**
+         * Texto del contador. En la post-grabación (TOR 91) la parada ya se pulsó: en
+         * vez del tiempo grabado, cuánto falta para cerrar, para que el agente no crea
+         * que no paró.
+         */
+        internal fun textoContador(totalS: Long, postRollS: Int): String =
+            if (postRollS > 0) String.format(Locale.US, "■ STOP IN %ds", postRollS)
+            else String.format(Locale.US, "● REC  %02d:%02d:%02d", totalS / 3600, (totalS / 60) % 60, totalS % 60)
+
         /** Fin de la post-grabación en curso (elapsedRealtime), o 0 si no hay. */
         @Volatile private var postRollHastaMs = 0L
 
@@ -427,9 +436,7 @@ class RecordingActivity : ComponentActivity() {
         val bateria = if (total % 30 == 0L || overlayState.bateria == null)
             HardwareHelper().batteryLevel(this).takeIf { it >= 0 } else overlayState.bateria
         overlayState = overlayState.copy(
-            elapsed = String.format(
-                Locale.US, "● REC  %02d:%02d:%02d", total / 3600, (total / 60) % 60, total % 60
-            ),
+            elapsed = textoContador(total, postRollRestanteS()),
             bateria = bateria,
         )
     }
@@ -898,6 +905,8 @@ class RecordingActivity : ComponentActivity() {
             postRollHastaMs = SystemClock.elapsedRealtime() + POST_ROLL_MILLIS
             mainHandler.postDelayed(sellar, POST_ROLL_MILLIS)
             Log.i(TAG, "$id: parada pulsada — post-grabación de ${POST_ROLL_MILLIS / 1000} s")
+            // Que el agente vea la cuenta atrás: la parada se ha atendido.
+            mainHandler.post { setScreenAwake(true); updateElapsedLabel() }
             notifyStateChanged()
             return
         }
