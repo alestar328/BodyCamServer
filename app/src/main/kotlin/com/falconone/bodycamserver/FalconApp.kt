@@ -13,6 +13,8 @@ class FalconApp : Application() {
     override fun onCreate() {
         super.onCreate()
         context = applicationContext
+        // TOR 114: un incidente que quedó abierto es una grabación cortada por apagado.
+        FallosGrabacion.revisarAlArrancar(this)
     }
 
     companion object {

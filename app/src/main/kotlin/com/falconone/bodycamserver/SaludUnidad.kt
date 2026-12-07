@@ -101,6 +101,12 @@ object SaludUnidad {
             cola = colaVigente(),
             subida = ProgresoSubida.actual,
             perfil = runCatching { CalidadGrabacion.wire(CalidadGrabacion.actual(FalconApp.context)) }.getOrNull(),
+            aparato = Aparato(
+                BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toLong(),
+                android.os.Build.MODEL, android.os.Build.VERSION.RELEASE,
+            ),
+            fallos = runCatching { FallosGrabacion.bloque(FalconApp.context) }.getOrNull(),
+            actualizacion = ActualizacionApp.estadoParaSalud(),
         ).toString()
     }
 
@@ -111,10 +117,23 @@ object SaludUnidad {
         cola: Cola?,
         subida: ProgresoSubida.Estado?,
         perfil: String? = null,
+        aparato: Aparato? = null,
+        fallos: JSONObject? = null,
+        actualizacion: JSONObject? = null,
     ): JSONObject {
         val o = JSONObject()
         // El que usará la próxima grabación (TOR 1, presence.md § Recording settings).
         perfil?.let { o.put("recording_profile", it) }
+        // Inventario y resultado de las actualizaciones (TOR 110/128, app-updates.md §5).
+        aparato?.let {
+            if (it.versionName.isNotBlank()) o.put("app_version", it.versionName)
+            if (it.versionCode > 0) o.put("app_version_code", it.versionCode)
+            if (it.modelo.isNotBlank()) o.put("model", it.modelo)
+            if (it.android.isNotBlank()) o.put("android_version", it.android)
+        }
+        // Grabaciones cortadas solas, para las alertas (TOR 114).
+        fallos?.let { o.put("recording_errors", it) }
+        actualizacion?.let { o.put("app_update", it) }
         cargando?.let { o.put("charging", it) }
         if (libreMb != null && totalMb != null && totalMb > 0 && libreMb in 0..totalMb) {
             o.put("storage_free_mb", libreMb)
@@ -141,6 +160,9 @@ object SaludUnidad {
         })
         return o
     }
+
+    /** Versión de la app y del aparato (app-updates.md §5). */
+    data class Aparato(val versionName: String, val versionCode: Long, val modelo: String, val android: String)
 
     /** Solo para los tests. */
     internal fun reiniciarParaPrueba() { cola = null; colaEnMs = 0L }

@@ -126,6 +126,9 @@ object CicloDeVida {
         BodycamIdentity.sustituirAnclas(context, deUsuario = true, pems = lista(json, "user_ca_pems", "user_ca_pem"))
         json.optJSONObject("evidence_key")?.let { guardarClaveDeEvidencia(context, it) }
         prefs(context).edit().putLong(CLAVE_ULTIMAS_ANCLAS, System.currentTimeMillis()).apply()
+        // TOR 128: el anuncio de versión va a la vez que las anclas (app-updates.md §2).
+        runCatching { ActualizacionApp.revisar(context, api) }
+            .onFailure { Log.w(TAG, "revisión de versión fallida: ${it.message}") }
 
         val emisora = json.optJSONObject("issuing")?.optString("device").orEmpty().lowercase().trimStart('0')
         if (emisora.isBlank()) return false

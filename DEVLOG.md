@@ -2705,3 +2705,27 @@ adb en toda la sesión.
 - Tests: SesionLoginTest (13). 188 en total, 0 fallos; assembleDebug OK. SIN INSTALAR.
 - Aparte: contestado a Nexus sobre TOR 145. La W1 ya usa la evidence_key de trust-anchors y nada supone RSA-2048.
 - Corregida la limitación (aviso del móvil): mientras graba, el código sale en la capa de grabación bajo el contador y la placa del agente («LOGIN 482 913»). La pregunta y los avisos lo tapan. 188 tests OK.
+
+## 2026-12-07 (7) — Tanda «avanzar sin aparato»: TOR 128 analizado
+
+- TOR 128: la W1 no puede instalarse un APK sola.
+  - No es de sistema ni device owner; INSTALL_PACKAGES no se nos concede.
+  - Vías: device owner (silenciosa, rol por USB) o REQUEST_INSTALL_PACKAGES con confirmación en pantalla.
+  - Riesgo: la firma tiene que ser la misma que la instalada (hoy, la debug), y cambiarla obliga a desinstalar y perder la identidad.
+- Filas 21/23/169/172: programadas, a falta de prueba. 4 y 9: hardware.
+
+## 2026-12-07 (8) — TOR 128 (actualizaciones) y health nuevo (TOR 110/114), rama dev_login_w1
+
+- `ActualizacionApp.kt` (nuevo), siguiendo app-updates.md:
+  - pide el anuncio junto a trust-anchors (tras emparejar y a diario) y descarga a la caché;
+  - comprueba sha256, paquete, versionCode y firmante;
+  - ofrece la instalación con PackageInstaller, que necesita la confirmación del agente en pantalla;
+  - no instala con grabación, post-grabación, SOS, directo, PTT ni con batería ≤30 % sin cargar, y si espera reintenta cada 10 min.
+  - Manifest: REQUEST_INSTALL_PACKAGES y el receptor del resultado.
+  - REQUISITO en la W1: «instalar apps desconocidas» (`appops set com.falconone.bodycamserver REQUEST_INSTALL_PACKAGES allow`).
+- `FallosGrabacion.kt` (nuevo), `health.recording_errors` {count, last_reason, last_at}:
+  - cuenta los fallos de cámara o grabador durante una grabación y el disco lleno;
+  - cuenta como `interrupted` el incidente que quedó abierto al apagarse (se ve al arrancar).
+- health: app_version, app_version_code, model, android_version, recording_errors y app_update.
+- Contratos: presence.md «Bodycam health», app-updates.md §5 y CHANGELOG (11).
+- 193 tests, 0 fallos; assembleDebug OK. SIN INSTALAR.

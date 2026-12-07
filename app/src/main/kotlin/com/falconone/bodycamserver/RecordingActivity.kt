@@ -871,6 +871,7 @@ class RecordingActivity : ComponentActivity() {
         // onSegmentSealed deja de recortar y empieza a adoptar.
         state = CaptureState.RECORDING
         incidentId = id
+        FallosGrabacion.empezo(this, id)   // TOR 114: si la app muere, se verá al arrancar
         triggerMillis = now
         recordingStartElapsed = SystemClock.elapsedRealtime()
         // Posición asociada a la grabación (TOR 172): el receptor va encendido
@@ -939,6 +940,7 @@ class RecordingActivity : ComponentActivity() {
         teardownCapture()?.let { EvidenceStore.cierreFallido(id, it) }
         EvidenceStore.drainBufferInto(id)
 
+        FallosGrabacion.termino(this)
         incidentId = null
         state = CaptureState.IDLE
         notifyStateChanged()
@@ -1001,6 +1003,7 @@ class RecordingActivity : ComponentActivity() {
             teardownCapture()
         }
         EvidenceStore.clearRing()
+        FallosGrabacion.termino(this)
         incidentId = null
         state = CaptureState.IDLE
         LedSignals.refresh()
@@ -1052,6 +1055,8 @@ class RecordingActivity : ComponentActivity() {
 
     private fun fail(reason: String) {
         Log.e(TAG, reason)
+        // TOR 114: una grabación que se corta sola deja rastro para las alertas de Nexus.
+        if (state == CaptureState.RECORDING) FallosGrabacion.anotar(this, FallosGrabacion.motivoDe(reason))
         lastError = reason
         notifyStateChanged()
     }

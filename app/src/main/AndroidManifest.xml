@@ -20,6 +20,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- TOR 128 (app-updates.md): instalar la versión que anuncia Nexus, con
+         confirmación del agente en pantalla. Hace falta además «Instalar apps
+         desconocidas» para esta app (ajuste o appops por adb, una vez). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Upload & connectivity check -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -97,6 +101,11 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+
+        <!-- Resultado de PackageInstaller (TOR 128): pide la confirmación o anota el fallo. -->
+        <receiver
+            android:name=".ActualizacionApp$Resultado"
+            android:exported="false" />
 
         <!-- Administración del dispositivo: es el componente al que apunta
              `dpm set-device-owner` (ver tools/kiosco.sh). Sin él no hay kiosco. -->
