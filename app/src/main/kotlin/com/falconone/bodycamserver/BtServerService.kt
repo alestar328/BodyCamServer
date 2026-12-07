@@ -110,6 +110,9 @@ class BtServerService : Service() {
                 cachedWifiOk = isWifiConnected()
                 cachedApiOk  = if (cachedWifiOk) isApiReachable() else false
                 Log.d(TAG, "Connectivity: wifi=$cachedWifiOk api=$cachedApiOk")
+                // §4.5: la sesión del login cumplió sus 12 h. No se corta nada:
+                // el teléfono avisa al agente para que repita el login.
+                if (SesionLogin.recienCaducada() && connectedClient != null) send(Ntf.LOGIN_EXPIRED)
             }
             connectivityHandler.postDelayed(this, 30_000)
         }
@@ -586,6 +589,16 @@ class BtServerService : Service() {
         // El emparejamiento se atiende antes de registrar nada: la linea lleva
         // certificados en base64 y llenaria el log de ruido en cada conexion.
         if (raw.startsWith("AUTH_")) return procesarEmparejamiento(raw)
+        // Login de la W1 (TOR 124/150, transport.md §4.5). Antes del login solo pasan
+        // AUTH_*, LOGIN_*, BIND, STATUS y PING; con la exigencia apagada, todo.
+        val telefono = emparejamiento?.telefonoAutenticado
+        if (!SesionLogin.permitida(raw, telefono)) return Rsp.error("login_required")
+        // Antes del log: LOGIN_CODE lleva el código.
+        if (raw == Cmd.LOGIN_START) return SesionLogin.empezar(telefono, canal != null)
+        if (raw.startsWith("${Cmd.LOGIN_CODE}:")) {
+            return SesionLogin.comprobar(telefono, canal != null, raw.substringAfter(':'))
+        }
+        if (raw.uppercase() == Cmd.LOGOUT) return SesionLogin.cerrar(telefono)
         if (raw.startsWith("BIND") || raw.startsWith("UNBIND")) return procesarAtadura(raw)
         // Antes del log: la línea lleva una credencial.
         if (raw.startsWith("TOKEN")) return procesarToken(raw)
@@ -691,6 +704,9 @@ class BtServerService : Service() {
                 // Tampoco la cola: en claro, cualquiera podría decir que no queda nada por subir.
                 health = if (canal != null) SaludUnidad.paraStatus() else null,
                 postRollS = RecordingActivity.postRollRestanteS(),
+                // §4.5: solo por v2, como gps y health.
+                login = if (canal != null) SesionLogin.estado(emparejamiento?.telefonoAutenticado) else null,
+                loginS = if (canal != null) SesionLogin.restanteS(emparejamiento?.telefonoAutenticado) else null,
             )
 
             Cmd.STREAM_START -> {
@@ -829,10 +845,17 @@ class BtServerService : Service() {
         val ancla = BodycamIdentity.anclasDeUsuario(this)
         return if (raw.startsWith("UNBIND")) {
             actual.deshacer(raw, ancla, enCurso.certificadoDelTelefono).also {
-                if (it.startsWith("UNBIND_OK")) LivestreamService.silenciarTelefonoPropio(null)
+                if (it.startsWith("UNBIND_OK")) {
+                    LivestreamService.silenciarTelefonoPropio(null)
+                    SesionLogin.cerrar(enCurso.telefonoAutenticado)   // §4.5: UNBIND también cierra la sesión
+                }
             }
         } else {
-            actual.atender(raw, enCurso.nonce, ancla)
+            val telefono = enCurso.telefonoAutenticado
+            SesionLogin.antesDeAtar(telefono, BindingAgente.agenteDeclarado(raw))?.let { return it }
+            actual.atender(raw, enCurso.nonce, ancla).also {
+                if (it.startsWith("BIND_OK")) actual.enVigor?.let { d -> SesionLogin.atado(telefono, d.userId) }
+            }
         }
     }
 

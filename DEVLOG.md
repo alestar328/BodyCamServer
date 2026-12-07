@@ -2681,3 +2681,26 @@ adb en toda la sesión.
   - STATUS completo antes del login.
   - Otro teléfono sustituye la sesión.
   - Sin campo nuevo en el manifest.
+
+## 2026-12-07 (6) — Login de la W1 programado (rama dev_login_w1, exigencia APAGADA)
+
+- Rama `dev_login_w1`, sacada de dev_production_noAIyet (b2c9152). Su primer commit es la cuenta atrás de la post-grabación (b1214f4), que no estaba commiteada en dev_production_noAIyet.
+- `SesionLogin.kt` (nuevo):
+  - código de 6 dígitos (SecureRandom), 60 s, 3 intentos, comparación en tiempo constante;
+  - sesión de 12 h con reloj monótono, en memoria (se pierde al reiniciar);
+  - otro teléfono que acierta su código sustituye la sesión;
+  - el primer BIND tras el login fija el agente;
+  - `EXIGIDO = false`.
+- BT (`BtServerService`):
+  - LOGIN_START, LOGIN_CODE y LOGOUT;
+  - con exigencia, antes del login solo AUTH_*, LOGIN_*, BIND/UNBIND, STATUS y PING (en mayúsculas o minúsculas);
+  - BIND de otro agente → `BIND_FAIL:login_required`;
+  - UNBIND_OK y LOGOUT cierran solo la sesión de ese teléfono;
+  - `LOGIN_EXPIRED` en el chequeo de cada 30 s;
+  - STATUS con `login` y `login_s` (solo v2).
+- Pantalla: el panel de control (MainActivity y ARMED en RecordingActivity) pinta «LOGIN / 482 913» en lugar del estado y quita la capa de reposo. La barra de SOS sigue, y la pregunta «¿Enviar?» y los avisos lo tapan.
+  - LIMITACIÓN: mientras se graba (sin panel) el código no se ve.
+- 8080: 401 `login_required` sin sesión, solo con la exigencia.
+- Manifest: sin cambios (sin login = UNASSIGNED + officer_user_id null).
+- Tests: SesionLoginTest (13). 188 en total, 0 fallos; assembleDebug OK. SIN INSTALAR.
+- Aparte: contestado a Nexus sobre TOR 145. La W1 ya usa la evidence_key de trust-anchors y nada supone RSA-2048.

@@ -316,7 +316,10 @@ class RecordingActivity : ComponentActivity() {
                 recording = isRecording,
                 streaming = LivestreamService.isStreaming,
                 subida = ProgresoSubida.textoPantalla(),
+                codigoLogin = SesionLogin.codigoEnPantalla(),
             )
+            // El agente tiene que leer el código: fuera la capa de reposo.
+            if (panelState.codigoLogin != null && !screenAwake) setScreenAwake(true)
             mainHandler.postDelayed(this, 1000L)
         }
     }

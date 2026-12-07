@@ -116,6 +116,7 @@ class MainActivity : ComponentActivity() {
             // pulsa hasta que Agora confirma el join.
             sosConnecting = panel.sosConnecting && !LivestreamService.isStreaming,
             subida = ProgresoSubida.textoPantalla(),
+            codigoLogin = SesionLogin.codigoEnPantalla(),
         )
     }
 
@@ -306,6 +307,11 @@ data class PanelState(
     val sosConnecting: Boolean = false,
     /** Subida del último vídeo, ya en texto ([ProgresoSubida.textoPantalla]); null = nada. */
     val subida: String? = null,
+    /**
+     * Código del login en pantalla (TOR 124/150, transport.md §4.5), o null. Tapa el
+     * estado pero no la barra de SOS; la pregunta «¿Enviar?» y los avisos lo tapan a él.
+     */
+    val codigoLogin: String? = null,
 )
 
 // ── Medidas y colores ─────────────────────────────────────────────────────────
@@ -323,6 +329,11 @@ private val LIVE_ICON_SIZE   = 25.dp
 private val STATUS_TEXT_SIZE = 30.dp
 private val LABEL_TEXT_SIZE  = 20.dp
 private val SOS_TEXT_SIZE    = 25.dp
+private val LOGIN_CODE_TEXT_SIZE = 34.dp
+
+/** "482913" → "482 913". */
+internal fun textoCodigoLogin(codigo: String): String =
+    if (codigo.length == 6) "${codigo.take(3)} ${codigo.drop(3)}" else codigo
 
 private val BG      = Color(0xFF12121C)
 private val GREEN   = Color(0xFF2ECC71)
@@ -357,16 +368,43 @@ fun ControlPanel(state: PanelState, onSos: () -> Unit) {
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            LinkRow(state)
-            Spacer(Modifier.height(10.dp))
-            IndicatorRow(state)
-            state.subida?.let {
-                Spacer(Modifier.height(6.dp))
-                UploadRow(it)
+            val codigo = state.codigoLogin
+            if (codigo != null) {
+                CodigoLogin(codigo)
+            } else {
+                LinkRow(state)
+                Spacer(Modifier.height(10.dp))
+                IndicatorRow(state)
+                state.subida?.let {
+                    Spacer(Modifier.height(6.dp))
+                    UploadRow(it)
+                }
             }
         }
         SosBar(state, onSos)
     }
+}
+
+/**
+ * El código de 6 dígitos del login (transport.md §4.5), en dos grupos de tres para
+ * leerlo de un vistazo. No viaja por Bluetooth: el agente lo copia en el teléfono.
+ */
+@Composable
+private fun CodigoLogin(codigo: String) {
+    Text(
+        text = "LOGIN",
+        color = GREY,
+        fontSize = LABEL_TEXT_SIZE.asFixedSp(),
+        fontWeight = FontWeight.Bold,
+    )
+    Spacer(Modifier.height(4.dp))
+    Text(
+        text = textoCodigoLogin(codigo),
+        color = GREEN,
+        fontSize = LOGIN_CODE_TEXT_SIZE.asFixedSp(),
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+    )
 }
 
 @Composable

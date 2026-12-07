@@ -219,8 +219,19 @@ class BindingAgente(private val context: Context) {
     private fun decodificar(texto: String): ByteArray? =
         runCatching { Base64.getDecoder().decode(texto) }.getOrNull()
 
-    private companion object {
+    companion object {
+        /**
+         * El `user_id` que DICE la declaración de una línea `BIND:`, sin comprobar
+         * firma: solo para que el login (SesionLogin.antesDeAtar) rechace pronto el
+         * BIND de otro agente. La comprobación de verdad sigue siendo [atender].
+         */
+        fun agenteDeclarado(linea: String): String? =
+            linea.split(":").getOrNull(1)
+                ?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
+                ?.let { runCatching { JSONObject(String(it, Charsets.UTF_8)).optString("user_id") }.getOrNull() }
+                ?.ifBlank { null }
+
         /** La que firma el telefono (BindingPeriferico.VALIDEZ_POR_DEFECTO_MILLIS). */
-        const val VIGENCIA_MAXIMA_MILLIS = 12L * 60 * 60 * 1000
+        private const val VIGENCIA_MAXIMA_MILLIS = 12L * 60 * 60 * 1000
     }
 }

@@ -26,6 +26,10 @@ object Cmd {
     const val SERVICE_STOP  = "SERVICE_STOP"  // desarma y descarta el anillo
     const val PHONE_UID     = "PHONE_UID"     // PHONE_UID:<uid sin signo> — no sonar el PTT del propio teléfono (TOR 186/93), solo v2
     const val REC_PROFILE   = "REC_PROFILE"   // REC_PROFILE:1080p|720p — perfil elegido en Nexus (TOR 1), solo v2
+    // Login de la W1 (TOR 124/150, transport.md §4.5). Solo v2.
+    const val LOGIN_START   = "LOGIN_START"   // → LOGIN_SHOWN:<s> | LOGIN_NOT_NEEDED:<s> | LOGIN_FAIL:<motivo>
+    const val LOGIN_CODE    = "LOGIN_CODE"    // LOGIN_CODE:<6 dígitos> → LOGIN_OK:<s> | LOGIN_FAIL:<motivo>
+    const val LOGOUT        = "LOGOUT"        // → LOGOUT_OK
     const val SOS_TONE      = "SOS_TONE"      // SOS_TONE:OFF|LOW|HIGH — volumen del pitido al entrar en SOS
 
     // ── Subida de evidencia ───────────────────────────────────────────────────
@@ -73,6 +77,9 @@ object Ntf {
 
     /** Posición de la W1 para su SOS (TOR 92), detrás de BTN_STREAM_START; solo v2. */
     fun sosPos(gpsJson: String) = "SOS_POS:$gpsJson\n"
+
+    /** La sesión del login cumplió sus 12 h (transport.md §4.5). La grabación sigue. */
+    const val LOGIN_EXPIRED = "LOGIN_EXPIRED\n"
 
     /**
      * El backend ha rechazado la credencial con la que se subía un incidente.
@@ -164,6 +171,6 @@ object Rsp {
     // Solo por el canal cifrado v2: lo decide quien llama (aeria-contracts/presence.md).
     // health: igual, ya formado (SaludUnidad.paraStatus) y solo por v2 (presence.md,
     // «Bodycam health», TOR 110).
-    fun status(recording: Boolean, battery: Int, storage: Long, wifi: Boolean, api: Boolean, ip: String, streaming: Boolean, preview: Boolean, armed: Boolean, captureState: String, ptt: Boolean, streamUid: Int, unitId: String, gps: String? = null, health: String? = null, postRollS: Int = 0) =
-        "STATUS:{\"recording\":$recording,\"battery\":$battery,\"storage_mb\":$storage,\"wifi\":$wifi,\"api\":$api,\"file_server_ip\":\"$ip\",\"file_server_port\":$FILE_SERVER_PORT,\"streaming\":$streaming,\"stream_uid\":$streamUid,\"stream_channel\":\"$AGORA_CHANNEL\",\"preview\":$preview,\"armed\":$armed,\"capture_state\":\"$captureState\",\"ptt\":$ptt,\"unit_id\":\"$unitId\"${gps?.let { ",\"gps\":$it" }.orEmpty()}${health?.let { ",\"health\":$it" }.orEmpty()}${if (postRollS > 0) ",\"post_roll_s\":$postRollS" else ""}}\n"
+    fun status(recording: Boolean, battery: Int, storage: Long, wifi: Boolean, api: Boolean, ip: String, streaming: Boolean, preview: Boolean, armed: Boolean, captureState: String, ptt: Boolean, streamUid: Int, unitId: String, gps: String? = null, health: String? = null, postRollS: Int = 0, login: String? = null, loginS: Long? = null) =
+        "STATUS:{\"recording\":$recording,\"battery\":$battery,\"storage_mb\":$storage,\"wifi\":$wifi,\"api\":$api,\"file_server_ip\":\"$ip\",\"file_server_port\":$FILE_SERVER_PORT,\"streaming\":$streaming,\"stream_uid\":$streamUid,\"stream_channel\":\"$AGORA_CHANNEL\",\"preview\":$preview,\"armed\":$armed,\"capture_state\":\"$captureState\",\"ptt\":$ptt,\"unit_id\":\"$unitId\"${gps?.let { ",\"gps\":$it" }.orEmpty()}${health?.let { ",\"health\":$it" }.orEmpty()}${if (postRollS > 0) ",\"post_roll_s\":$postRollS" else ""}${login?.let { ",\"login\":\"$it\"" }.orEmpty()}${if (login == "ok" && loginS != null) ",\"login_s\":$loginS" else ""}}\n"
 }

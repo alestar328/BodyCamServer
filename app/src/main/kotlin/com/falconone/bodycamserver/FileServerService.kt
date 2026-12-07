@@ -27,6 +27,13 @@ class FileServerService : NanoHTTPD(FILE_SERVER_PORT) {
         // visor en vivo, que es lo único que usa el teléfono; nada de MP4, JPG,
         // manifests ni listados. El resto queda para depurar con curl.
         if (!BuildConfig.DEBUG && uri != "/preview/stream") return notFound("Not found")
+        // Login de la W1 (TOR 124/150, transport.md §4.5): sin sesión, 401. Con la
+        // exigencia apagada no cambia nada.
+        if (SesionLogin.EXIGIDO && !SesionLogin.haySesion()) {
+            return newFixedLengthResponse(
+                Response.Status.UNAUTHORIZED, MIME_JSON, """{"error":"login_required"}""" as String,
+            )
+        }
         if (uri == "/preview/stream" && !visorAutorizado(session)) {
             return newFixedLengthResponse(
                 Response.Status.UNAUTHORIZED, MIME_JSON,
