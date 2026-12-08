@@ -192,7 +192,9 @@ class RecordingActivity : ComponentActivity() {
          * Giro del JPEG del visor sobre la orientación del sensor. El directo manda
          * sensor+90 como metadato y el panel de Nexus aún le suma 90 para verlo
          * derecho (giro-directo del 1-dic); aquí se aplica ya todo en la imagen.
-         * SIN VERIFICAR EN LA W1: si sale girada, este es el número a cambiar.
+         * NO TOCAR (9-dic-2026): probado por el usuario, sale girado y lo corrige el
+         * MÓVIL al pintarlo (90° a la derecha), como el directo en el panel (1-dic).
+         * Cambiarlo aquí lo giraría dos veces.
          */
         internal const val VISOR_GIRO_EXTRA = 180
 
