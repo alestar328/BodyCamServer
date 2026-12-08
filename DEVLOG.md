@@ -2729,3 +2729,15 @@ adb en toda la sesión.
 - health: app_version, app_version_code, model, android_version, recording_errors y app_update.
 - Contratos: presence.md «Bodycam health», app-updates.md §5 y CHANGELOG (11).
 - 193 tests, 0 fallos; assembleDebug OK. SIN INSTALAR.
+
+## 2026-12-08 — Revisión del manual del agente (TOR 258), parte W1
+
+- Encargo de Nexus: revisar aeria-nexus/docs/manuals/officer-manual.md contra la app. Enviada la lista de correcciones, sin programar. Lo principal:
+  - la W1 se conecta solo por Bluetooth (no Wi-Fi Direct) y sube ella misma su vídeo;
+  - BAT solo sale grabando;
+  - la cuenta atrás «STOP IN» y «Send to the server?» salen en la pantalla de la W1; sin respuesta en 30 s cuenta como No;
+  - estados de pantalla NO NETWORK, PAUSED, LOW BATT, UPLOAD PENDING y UPLOAD REJECTED;
+  - el SOS de la W1 es un conmutador y cierra la grabación en curso;
+  - el PTT de la W1 no funciona mientras graba;
+  - la pre-grabación es de hasta 30 s (20 s en la build instalada);
+  - tras reiniciar la W1 hay que abrir la app y repetir el login.
