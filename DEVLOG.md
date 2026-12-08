@@ -2741,3 +2741,20 @@ adb en toda la sesión.
   - el PTT de la W1 no funciona mientras graba;
   - la pre-grabación es de hasta 30 s (20 s en la build instalada);
   - tras reiniciar la W1 hay que abrir la app y repetir el login.
+
+## 2026-12-08 (2) — Visor remoto en directo y sin post-grabación (rama dev_visor_postroll)
+
+Encargo del usuario vía aeria-nexus-fd, tras probar con los aparatos.
+
+- **Visor con imagen fija.** Causa probable (leída en el código, sin logs del momento):
+  - el monitor de /preview/stream copiaba el TextureView de RecordingActivity (`getBitmap` cada 250 ms);
+  - con la W1 en ARMED, que es casi siempre, la pantalla se duerme de verdad, o la activity queda tapada, y el TextureView ya no se repinta: el teléfono recibe siempre la misma imagen.
+  - Arreglo: mientras alguien lee /preview/stream (`pideVisor`, 2 s de gracia), VistaPreviaGl lee la cámara desde la GPU, que recibe fotogramas aunque la pantalla esté apagada, y se codifica un JPEG 640 de ancho cada 100 ms (~10 fps) en un hilo aparte, descartando si va atrasado. El stream manda cada 100 ms (antes 150).
+  - Si la GPU falla, sigue la copia del TextureView como respaldo.
+  - Orientación: `VISOR_GIRO_EXTRA = 180` sobre el sensor, deducido del giro del directo. SIN VERIFICAR: si sale girada, se cambia ese número.
+- **Post-grabación a 0** (decisión del usuario): `POST_ROLL_MILLIS = 0L`; parar sella en el acto y «Send to the server?» sale enseguida.
+  - La constante y el mecanismo se quedan por la TOR 91.
+  - El manifest da `post_record_s: 0`.
+  - STATUS: `post_roll_s` no aparece (solo va con valor mayor que 0, transport.md §4.4).
+  - Grabar justo después: en los primeros 1,5 s se ignora (rebote); después contesta «No» a la pregunta del anterior, que se queda en la W1 y se puede enviar luego desde el teléfono, y abre un INC nuevo con la pre-grabación que haya desde el sellado.
+- Tests: VisorYPostrollTest más el ajuste de DecisionesTor7DicTest. 197 tests, 0 fallos; assembleDebug OK. SIN INSTALAR.

@@ -255,6 +255,8 @@ class FileServerService : NanoHTTPD(FILE_SERVER_PORT) {
         Thread {
             try {
                 while (liveSourceActive()) {
+                    // Alguien mira: que la GPU de la grabación saque fotogramas (8-dic).
+                    RecordingActivity.pideVisor()
                     // Sin frame todavía (la grabación acaba de arrancar): se
                     // espera al siguiente tick en vez de cortar el stream.
                     val jpeg = liveJpeg()
@@ -335,7 +337,8 @@ class FileServerService : NanoHTTPD(FILE_SERVER_PORT) {
 
         // ~6-7 fps: fluido para encuadrar sin saturar la radio 2.4 GHz que
         // el WiFi comparte con el enlace BT del teléfono.
-        private const val STREAM_FRAME_MILLIS = 150L
+        // ~10 fps, al ritmo al que RecordingActivity codifica el visor desde la GPU.
+        private const val STREAM_FRAME_MILLIS = 100L
         private const val STREAM_BOUNDARY = "falconframe"
         private const val STREAM_PIPE_BYTES = 128 * 1024
 

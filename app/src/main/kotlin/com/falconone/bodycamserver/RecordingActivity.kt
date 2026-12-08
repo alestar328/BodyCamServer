@@ -77,8 +77,13 @@ class RecordingActivity : ComponentActivity() {
         /** El perfil de grabación cambió (TOR 1): si está armado sin grabar, se rearma con él. */
         const val ACTION_PERFIL  = "com.falconone.RECORDING_PROFILE"
 
-        /** Post-grabación (TOR 91, decisión del 7-dic-2026): al parar se sigue grabando esto. */
-        const val POST_ROLL_MILLIS = 30_000L
+        /**
+         * Post-grabación (TOR 91): al parar se sigue grabando esto. 0 desde el 8-dic-2026,
+         * por decisión del usuario: parar termina ya y la pregunta sale enseguida. Se
+         * deja la constante (y todo el mecanismo) porque la TOR 91 pide ≥60 s y la PNP
+         * puede exigirlo: volver a 30_000 lo reactiva tal cual estaba.
+         */
+        const val POST_ROLL_MILLIS = 0L
 
         /**
          * Texto del contador. En la post-grabación (TOR 91) la parada ya se pulsó: en
@@ -163,6 +168,68 @@ class RecordingActivity : ComponentActivity() {
         /** Frame para el monitor remoto del teléfono. Disponible también en
          *  ARMED: se puede encuadrar antes de que haya incidente. */
         fun latestJpeg(): ByteArray? = if (isHoldingCamera) monitorJpeg else null
+
+        // ── Visor remoto desde la GPU (8-dic-2026) ───────────────────────────
+        // El monitor copiaba el TextureView, y con la pantalla de la W1 dormida (o
+        // la activity tapada) el TextureView no se repinta: el teléfono veía una
+        // imagen fija. Mientras alguien mira /preview/stream, los fotogramas salen
+        // de VistaPreviaGl, que recibe la cámara aunque la pantalla esté apagada.
+
+        @Volatile private var visorHastaMs = 0L
+        @Volatile private var visorCodificando = false
+        @Volatile private var visorUltimoMs = 0L
+        private val visorHilo = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+        /** Lo llama el servidor del visor en cada vuelta: alguien está mirando. */
+        fun pideVisor() { visorHastaMs = SystemClock.elapsedRealtime() + VISOR_GRACIA_MS }
+        fun visorActivo(): Boolean = SystemClock.elapsedRealtime() < visorHastaMs
+
+        /** Cada cuánto se codifica un JPEG para el visor (~10 fps). */
+        const val VISOR_FRAME_MILLIS = 100L
+        private const val VISOR_GRACIA_MS = 2_000L
+
+        /**
+         * Giro del JPEG del visor sobre la orientación del sensor. El directo manda
+         * sensor+90 como metadato y el panel de Nexus aún le suma 90 para verlo
+         * derecho (giro-directo del 1-dic); aquí se aplica ya todo en la imagen.
+         * SIN VERIFICAR EN LA W1: si sale girada, este es el número a cambiar.
+         */
+        internal const val VISOR_GIRO_EXTRA = 180
+
+        /**
+         * Un fotograma RGBA de la GPU al JPEG del visor. Descarta si el anterior aún se
+         * está codificando o si no toca: nunca frena el hilo de la GPU.
+         */
+        internal fun fotogramaParaVisor(rgba: ByteArray, ancho: Int, alto: Int, sensorOrientation: Int) {
+            val ahora = SystemClock.elapsedRealtime()
+            if (visorCodificando || ahora - visorUltimoMs < VISOR_FRAME_MILLIS) return
+            visorCodificando = true
+            visorUltimoMs = ahora
+            val copia = rgba.copyOf(ancho * alto * 4)   // el búfer lo reutiliza la GPU
+            visorHilo.execute {
+                try {
+                    monitorJpeg = jpegDelVisor(copia, ancho, alto, (sensorOrientation + VISOR_GIRO_EXTRA) % 360)
+                } catch (e: Exception) {
+                    Log.w(TAG, "visor: fotograma no codificado: ${e.message}")
+                } finally {
+                    visorCodificando = false
+                }
+            }
+        }
+
+        /** RGBA → JPEG reducido a 640 de ancho máximo y girado [giro] grados. */
+        internal fun jpegDelVisor(rgba: ByteArray, ancho: Int, alto: Int, giro: Int): ByteArray {
+            val origen = Bitmap.createBitmap(ancho, alto, Bitmap.Config.ARGB_8888)
+            origen.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(rgba))
+            val escala = minOf(1f, MONITOR_WIDTH.toFloat() / maxOf(ancho, alto))
+            val m = Matrix().apply { postScale(escala, escala); postRotate(giro.toFloat()) }
+            val final = Bitmap.createBitmap(origen, 0, 0, ancho, alto, m, true)
+            val out = java.io.ByteArrayOutputStream()
+            final.compress(Bitmap.CompressFormat.JPEG, MONITOR_JPEG_QUALITY, out)
+            if (final !== origen) final.recycle()
+            origen.recycle()
+            return out.toByteArray()
+        }
 
         private const val MONITOR_FRAME_MILLIS = 250L
         private const val MONITOR_WIDTH = 640
@@ -404,7 +471,9 @@ class RecordingActivity : ComponentActivity() {
     private val monitorTick = object : Runnable {
         override fun run() {
             if (!isHoldingCamera) return
-            if (textureView.isAvailable) {
+            // Con la GPU dando fotogramas al visor, la copia del TextureView sobra (y
+            // con la pantalla dormida daría una imagen fija). Queda como respaldo.
+            if (textureView.isAvailable && !(vistaGl != null && visorActivo())) {
                 try {
                     val bmp = monitorBitmap ?: Bitmap.createBitmap(
                         MONITOR_WIDTH, MONITOR_HEIGHT, Bitmap.Config.ARGB_8888
@@ -655,8 +724,13 @@ class RecordingActivity : ComponentActivity() {
                 VistaPreviaGl(
                     pantalla, 1280, 720,
                     perfil = { DirectoSupervision.perfilActual },
-                    quiere = { DirectoSupervision.quiereFotogramas || PruebaDirecto.midiendo },
-                    alLeer = { rgba, p -> DirectoSupervision.fotograma(rgba, p, sensorOrientation) },
+                    quiere = { DirectoSupervision.quiereFotogramas || PruebaDirecto.midiendo || visorActivo() },
+                    alLeer = { rgba, p ->
+                        if (DirectoSupervision.quiereFotogramas || PruebaDirecto.midiendo) {
+                            DirectoSupervision.fotograma(rgba, p, sensorOrientation)
+                        }
+                        if (visorActivo()) fotogramaParaVisor(rgba, p.ancho, p.alto, sensorOrientation)
+                    },
                 ).also { it.iniciar() }
             } catch (e: Throwable) {
                 Log.e(TAG, "vista previa por GPU no disponible, sin directo: ${e.message}")
@@ -906,6 +980,13 @@ class RecordingActivity : ComponentActivity() {
                 return
             }
             EvidenceStore.anotarParada(id, System.currentTimeMillis())
+            // Sin post-grabación (decisión del usuario del 8-dic): se sella ya y la
+            // pregunta sale enseguida. post_record_s queda en 0.
+            if (POST_ROLL_MILLIS <= 0L) {
+                Log.i(TAG, "$id: parada pulsada — sin post-grabación")
+                sellarIncidente(askUpload)
+                return
+            }
             val sellar = Runnable { postRoll = null; sellarIncidente(askUpload); postRollHastaMs = 0L }
             postRoll = sellar
             postRollHastaMs = SystemClock.elapsedRealtime() + POST_ROLL_MILLIS

@@ -24,9 +24,17 @@ class DecisionesTor7DicTest {
 
     // ── TOR 91 ──
 
-    @Test fun `pre-grabacion de 30 s`() {
+    @Test fun `pre-grabacion de 30 s y sin post-grabacion (8-dic)`() {
         assertEquals(30_000L, EvidenceStore.PRE_ROLL_MILLIS)
-        assertEquals(30_000L, RecordingActivity.POST_ROLL_MILLIS)
+        // Decisión del usuario del 8-dic: parar termina ya. La constante se queda por la TOR 91.
+        assertEquals(0L, RecordingActivity.POST_ROLL_MILLIS)
+    }
+
+    @Test fun `parar en el acto deja post_record_s en 0`() {
+        val anotado = JSONObject().put("stop_pressed_epoch_ms", 100_000L)
+        val b = EvidenceStore.bloqueGrabacion(anotado, preRollMs = 30_000, selladoMillis = 100_040)
+        assertEquals(0, b.getLong("post_record_s"))
+        assertEquals(30, b.getLong("pre_record_s"))
     }
 
     @Test fun `recording lleva perfil y los segundos reales antes y despues`() {
