@@ -24,7 +24,7 @@ android {
         minSdk = 26
         targetSdk = 28
         versionCode = 5
-        g
+        versionName = "1.4"
 
         // Version piloto sin identidad (2026-09-29): para el manager, que prueba en
         // otro pais sin ordenador y no puede dar de alta la unidad (el alta hoy
