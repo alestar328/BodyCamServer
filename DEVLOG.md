@@ -2785,3 +2785,35 @@ Encargo del usuario vía aeria-nexus-fd. Rama `dev_login_sin_telefono`, sacada d
   - Teclas de ~60×38 dp: en una pantalla de ~190 dp, 12 teclas de 64 dp no caben.
 - Panel (MainActivity y ARMED): «SIGN IN» en lugar de la fila del teléfono cuando no hay teléfono conectado; con sesión propia, nombre y #placa (tocar → Sign out).
 - Tests: LoginW1SinTelefonoTest (7). 204 en total, 0 fallos; assembleDebug OK. SIN INSTALAR; backend sin desplegar.
+
+## 2026-12-09 (3) — Diagnóstico: la barra del sistema sale girada 90° (sin arreglar)
+
+El usuario ve que, tras instalar la app en una W1 formateada, la barra superior del sistema sale girada 90° a la derecha. Pidió investigar sin arreglar. No había W1 por adb: el diagnóstico sale del código y del historial.
+
+- **Causa:** Main, Recording y LoginActivity fijan `android:screenOrientation="landscape"`. Mientras una de ellas está delante, Android gira la pantalla entera respecto a su orientación natural, que es la que usa el sistema de fábrica.
+  - La app lo compensa solo en lo suyo, con `Rotated(OVERLAY_ROTATION_DEGREES = -90)`, que además intercambia ancho y alto. El preview lo compensa en `applyPreviewTransform`, con +90.
+  - SystemUI (barra, ajustes rápidos, menú de apagado, diálogos) no tiene compensación y sale girado.
+  - Como la app es el lanzador y la pantalla de grabación armada está delante toda la guardia, el sistema queda girado casi siempre.
+- La nota del 21-sep («la app no puede rotar SystemUI») era incompleta: el giro lo provoca nuestro landscape. El menú de apagado girado es el mismo problema.
+- No escribimos ajustes persistentes de rotación: no hay `Settings.System` ni `user_rotation`.
+- Arreglo propuesto, sin aprobar:
+  - las tres activities en la orientación natural (portrait o nosensor);
+  - quitar `Rotated(-90)`;
+  - revisar el +90 del preview.
+  - El vídeo, el directo y el visor usan la orientación del sensor; hay que verlos en la W1 igualmente.
+- Para confirmarlo en la W1, con adb:
+  - `dumpsys window | grep -E "mRotation|mLastOrientation"` con la app delante y con Ajustes delante;
+  - `settings get system user_rotation`.
+
+## 2026-12-09 (4) — Ramas: solo main, sin IA y develop
+
+Pedido por el usuario. Queda una sola línea, sin forzar nada:
+
+| Rama | Commit | Qué es |
+|---|---|---|
+| `main` | 96232fe | La antigua dev_cifrado, con la lógica de transcripción. Avanzó desde d4a4709 (9-ago). |
+| `dev_production_noAIyet` | b2c9152 | Encima de main, sin IA. |
+| `develop` | b0161a6 | Encima de la sin IA, con todo el desarrollo desde el 7-dic. Aquí sigue el trabajo, empezando por el giro de los controles del sistema. |
+
+- Borradas en local y en remoto: dev_cifrado, dev_login_w1, dev_visor_postroll, dev_login_sin_telefono, dev_whisper_text, dev_device_owner, dev_install_assistant. Todas estaban contenidas en develop.
+- La excepción es dev_install_assistant: sus 2 commits quedan en la etiqueta `aparcado-asistente-instalacion`.
