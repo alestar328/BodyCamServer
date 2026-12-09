@@ -617,6 +617,7 @@ class RecordingActivity : ComponentActivity() {
                 codigoLogin = panelState.codigoLogin.takeIf { !panelState.armed },
                 onAnswer = { send -> resolveUploadPrompt(send) },
                 onSos = { toggleSos() },
+                onCuenta = { LoginActivity.abrir(this@RecordingActivity) },
             )
         }
         root.addView(overlayView, FrameLayout.LayoutParams(

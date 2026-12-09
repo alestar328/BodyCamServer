@@ -94,7 +94,8 @@ object AgenteDeServicio {
      * salta dejaria rotulando a un agente de mas.
      */
     fun oficial(): Officer {
-        val actual = atado ?: return SinAgente
+        // Sin atadura del teléfono, el agente que entró en la propia W1 (§4.6).
+        val actual = atado ?: return SesionW1.oficial() ?: SinAgente
         return if (System.currentTimeMillis() > caducaEn) SinAgente else actual
     }
 }

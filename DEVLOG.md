@@ -2758,3 +2758,30 @@ Encargo del usuario vía aeria-nexus-fd, tras probar con los aparatos.
   - STATUS: `post_roll_s` no aparece (solo va con valor mayor que 0, transport.md §4.4).
   - Grabar justo después: en los primeros 1,5 s se ignora (rebote); después contesta «No» a la pregunta del anterior, que se queda en la W1 y se puede enviar luego desde el teléfono, y abre un INC nuevo con la pre-grabación que haya desde el sellado.
 - Tests: VisorYPostrollTest más el ajuste de DecisionesTor7DicTest. 197 tests, 0 fallos; assembleDebug OK. SIN INSTALAR.
+
+## 2026-12-09 — Visor probado: se mueve, sale girado y lo corrige el móvil
+
+- El usuario lo probó: el visor ya se mueve. Sale girado; lo rota el MÓVIL 90° a la derecha al pintarlo.
+- La W1 NO cambia sus fotogramas (`VISOR_GIRO_EXTRA = 180` se queda; solo se cambia el comentario a «no tocar»). Mismo criterio que el directo en el panel del 1-dic.
+
+## 2026-12-09 (2) — Login en la W1 sin teléfono: placa y PIN de bodycam (transport.md §4.6)
+
+Encargo del usuario vía aeria-nexus-fd. Rama `dev_login_sin_telefono`, sacada de dev_visor_postroll.
+
+- `SesionW1.kt`:
+  - `POST iam/challenge` (BODYCAM_LOGIN, BWC-xxxx) y firma de los 32 bytes con la clave del certificado de la unidad;
+  - `POST iam/bodycam/session` con placa, PIN y app_version; un 401 sin code se repite una vez con reto nuevo;
+  - 12 h con reloj monótono; token solo en memoria (se pierde al reiniciar);
+  - textos de error de la tabla de §4.6.
+- Con sesión:
+  - `AgenteDeServicio` cae en el agente propio cuando no hay atadura del teléfono, así que el manifest lleva officer_* del profile, officer_user_id y binding_id WLOGIN-…;
+  - `UploadConfig` sube con el token propio si el teléfono no ha prestado uno;
+  - un rechazo 401/403 de la subida cierra la sesión.
+- BIND de otro agente → logout de la sesión propia antes de §4.5; mismo agente → se conserva.
+- `LoginActivity.kt`:
+  - teclado 3×4 a pantalla completa (placa → PIN en puntos, ⌫ y OK);
+  - con sesión: nombre, rango y placa, «Sign out» y «Back»;
+  - se cierra sola si empieza una grabación o sale «Send to the server?», y tras 60 s sin tocar.
+  - Teclas de ~60×38 dp: en una pantalla de ~190 dp, 12 teclas de 64 dp no caben.
+- Panel (MainActivity y ARMED): «SIGN IN» en lugar de la fila del teléfono cuando no hay teléfono conectado; con sesión propia, nombre y #placa (tocar → Sign out).
+- Tests: LoginW1SinTelefonoTest (7). 204 en total, 0 fallos; assembleDebug OK. SIN INSTALAR; backend sin desplegar.

@@ -162,6 +162,8 @@ object UploadConfig {
      * prestado: si entretanto llegó uno nuevo, el rechazo era del anterior.
      */
     fun rechazar(token: String, motivo: String) {
+        // La sesión propia de la W1: un 401/403 la cierra y vuelve la pantalla de login.
+        SesionW1.rechazado(token)
         if (prestado != token) return
         Log.w(TAG, "token retirado: el backend lo rechaza ($motivo)")
         retirarToken()
@@ -175,7 +177,8 @@ object UploadConfig {
      */
     fun credencialPara(url: String): SeleccionToken.Credencial? = SeleccionToken.elegir(
         url = url,
-        prestado = prestado?.takeIf { System.currentTimeMillis() < prestadoHastaMillis },
+        // El del teléfono y, si no hay, el de la sesión propia de la W1 (transport.md §4.6).
+        prestado = prestado?.takeIf { System.currentTimeMillis() < prestadoHastaMillis } ?: SesionW1.token(),
         dePruebas = if (BuildConfig.DEBUG) conf()["token"]?.takeIf { it.isNotBlank() } ?: DEFAULT_TOKEN else null,
         debug = BuildConfig.DEBUG,
     )

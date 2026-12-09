@@ -135,6 +135,8 @@ fun RecordingOverlay(
     onAnswer: (Boolean) -> Unit,
     panel: PanelState? = null,
     onSos: () -> Unit = {},
+    /** «SIGN IN» o el agente con sesión propia (transport.md §4.6). */
+    onCuenta: () -> Unit = {},
     // El agente atado ahora mismo (AgenteDeServicio): en pantalla se ve a quién sirve
     // la cámara en este instante, no a quién se atribuye el incidente en curso.
     officer: Officer = AgenteDeServicio.oficial(),
@@ -147,7 +149,7 @@ fun RecordingOverlay(
         // reposo encima, y la pregunta por encima de todo.
         if (panel != null && state.prompt == null && state.aviso == null) {
             Rotated(rotationDegrees) {
-                ControlPanel(state = panel, onSos = onSos)
+                ControlPanel(state = panel, onSos = onSos, onCuenta = onCuenta)
             }
         }
 

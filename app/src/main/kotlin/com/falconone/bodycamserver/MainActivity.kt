@@ -141,7 +141,7 @@ class MainActivity : ComponentActivity() {
             // el panel salía tumbado hasta que la de grabación se ponía encima.
             // Mismo giro y mismo [Rotated] que el overlay, para que no se separen.
             Rotated(OVERLAY_ROTATION_DEGREES) {
-                ControlPanel(state = panel, onSos = ::toggleLivestream)
+                ControlPanel(state = panel, onSos = ::toggleLivestream, onCuenta = { LoginActivity.abrir(this@MainActivity) })
             }
         }
 
@@ -330,6 +330,9 @@ private val STATUS_TEXT_SIZE = 30.dp
 private val LABEL_TEXT_SIZE  = 20.dp
 private val SOS_TEXT_SIZE    = 25.dp
 private val LOGIN_CODE_TEXT_SIZE = 34.dp
+private val CUENTA_ROW_HEIGHT = 48.dp
+private val CUENTA_TEXT_SIZE = 18.dp
+private val SIGN_IN_BG = Color(0xFF1565C0)
 
 /** "482913" → "482 913". */
 internal fun textoCodigoLogin(codigo: String): String =
@@ -352,7 +355,7 @@ private val SOS_IDLE_TEXT  = Color(0xFFF5B7B1)
 // ── UI ────────────────────────────────────────────────────────────────────────
 
 @Composable
-fun ControlPanel(state: PanelState, onSos: () -> Unit) {
+fun ControlPanel(state: PanelState, onSos: () -> Unit, onCuenta: () -> Unit = {}) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -372,7 +375,14 @@ fun ControlPanel(state: PanelState, onSos: () -> Unit) {
             if (codigo != null) {
                 CodigoLogin(codigo)
             } else {
-                LinkRow(state)
+                // Login sin teléfono (transport.md §4.6): con sesión propia, el agente
+                // (tocar → «Sign out»); sin sesión ni teléfono, «SIGN IN».
+                val propia = SesionW1.activa
+                when {
+                    propia != null -> CuentaRow(propia.oficial, onCuenta)
+                    state.link != Link.CONNECTED -> SignInRow(onCuenta)
+                    else -> LinkRow(state)
+                }
                 Spacer(Modifier.height(10.dp))
                 IndicatorRow(state)
                 state.subida?.let {
@@ -504,6 +514,55 @@ private fun Indicator(icon: Int, iconSize: Dp, label: String, color: Color) {
             color = color,
             fontSize = LABEL_TEXT_SIZE.asFixedSp(),
             fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+/** «SIGN IN»: abre el teclado de placa y PIN (LoginActivity). */
+@Composable
+private fun SignInRow(onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(CUENTA_ROW_HEIGHT)
+            .background(SIGN_IN_BG, RoundedCornerShape(7.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "SIGN IN",
+            color = Color.White,
+            fontSize = SOS_TEXT_SIZE.asFixedSp(),
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
+    }
+}
+
+/** El agente con sesión propia en la W1; tocar abre «Sign out». */
+@Composable
+private fun CuentaRow(oficial: Officer, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(CUENTA_ROW_HEIGHT)
+            .clickable(onClick = onClick),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = oficial.name,
+            color = GREEN,
+            fontSize = CUENTA_TEXT_SIZE.asFixedSp(),
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = "#${oficial.badge}",
+            color = GREY,
+            fontSize = CUENTA_TEXT_SIZE.asFixedSp(),
+            maxLines = 1,
         )
     }
 }

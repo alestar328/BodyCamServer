@@ -75,6 +75,14 @@
         </activity>
 
         <!-- Activity de grabación — foreground para máxima prioridad en HAL de cámara -->
+        <!-- Login en la W1 sin teléfono (transport.md §4.6): teclado de placa y PIN. -->
+        <activity
+            android:name=".LoginActivity"
+            android:theme="@style/Theme.FalconPanel"
+            android:screenOrientation="landscape"
+            android:launchMode="singleTop"
+            android:exported="false" />
+
         <activity
             android:name=".RecordingActivity"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"

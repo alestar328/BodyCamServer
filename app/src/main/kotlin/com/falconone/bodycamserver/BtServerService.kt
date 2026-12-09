@@ -852,7 +852,10 @@ class BtServerService : Service() {
             }
         } else {
             val telefono = enCurso.telefonoAutenticado
-            SesionLogin.antesDeAtar(telefono, BindingAgente.agenteDeclarado(raw))?.let { return it }
+            val declarado = BindingAgente.agenteDeclarado(raw)
+            SesionLogin.antesDeAtar(telefono, declarado)?.let { return it }
+            // §4.6: el BIND de otro agente cierra antes la sesión propia de la W1.
+            SesionW1.antesDeBind(declarado)
             actual.atender(raw, enCurso.nonce, ancla).also {
                 if (it.startsWith("BIND_OK")) actual.enVigor?.let { d -> SesionLogin.atado(telefono, d.userId) }
             }
