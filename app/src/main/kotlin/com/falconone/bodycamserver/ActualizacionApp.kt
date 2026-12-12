@@ -201,7 +201,10 @@ object ActualizacionApp {
             bateria = Bateria.nivel,
             cargando = Bateria.enchufada,
         )
-        val permitido = Build.VERSION.SDK_INT < 26 || context.packageManager.canRequestPackageInstalls()
+        // Como device owner, la sesión de PackageInstaller instala sin preguntar y sin
+        // el permiso de «fuentes desconocidas» (12-dic).
+        val propietario = DeviceOwner.esPropietario(context)
+        val permitido = propietario || Build.VERSION.SDK_INT < 26 || context.packageManager.canRequestPackageInstalls()
         if (espera != null || !permitido) {
             estado = Estado(a.versionCode, if (!permitido) "blocked" else "deferred", espera ?: "unknown_sources")
             if (reintento == null) {
@@ -232,8 +235,11 @@ object ActualizacionApp {
                 )
                 sesion.commit(pi.intentSender)
             }
-            estado = Estado(a.versionCode, "offered")
-            Log.i(TAG, "instalación de ${a.versionCode} ofrecida: espera confirmación en pantalla")
+            val silenciosa = DeviceOwner.esPropietario(context)
+            // Estados de presence.md: «offered» con detalle «silent» = sin preguntar.
+            estado = if (silenciosa) Estado(a.versionCode, "offered", "silent") else Estado(a.versionCode, "offered")
+            Log.i(TAG, if (silenciosa) "instalación de ${a.versionCode} en marcha, sin preguntar (device owner)"
+                       else "instalación de ${a.versionCode} ofrecida: espera confirmación en pantalla")
         } catch (e: Exception) {
             Log.e(TAG, "no se pudo abrir la instalación: ${e.message}", e)
             estado = Estado(a.versionCode, "failed", "session")

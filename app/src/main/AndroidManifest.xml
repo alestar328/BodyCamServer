@@ -53,14 +53,15 @@
              Lo elige el device owner con addPersistentPreferredActivity, así que no
              sale el diálogo de "¿qué app usar?"; sin el rol, el filtro está pero no
              gana a la pantalla de inicio del fabricante.
-             screenOrientation: la misma que RecordingActivity. El panel de la unidad
-             va montado girado y se compensa en Compose (ver Rotated); si las dos
-             activities no parten de la misma orientación base, el mismo giro deja
-             cada pantalla mirando a un lado. -->
+             screenOrientation: nosensor en las tres activities, es decir, la
+             orientación que ya usa el sistema, sin girarla. Hasta el 9-dic iban en
+             landscape y Android giraba la pantalla entera: nuestra app lo compensaba
+             con Rotated(-90), pero la barra del sistema, los ajustes rápidos y el menú
+             de apagado salían tumbados 90°. -->
         <activity
             android:name=".MainActivity"
             android:theme="@style/Theme.FalconPanel"
-            android:screenOrientation="landscape"
+            android:screenOrientation="nosensor"
             android:launchMode="singleTop"
             android:exported="true">
             <intent-filter>
@@ -79,14 +80,14 @@
         <activity
             android:name=".LoginActivity"
             android:theme="@style/Theme.FalconPanel"
-            android:screenOrientation="landscape"
+            android:screenOrientation="nosensor"
             android:launchMode="singleTop"
             android:exported="false" />
 
         <activity
             android:name=".RecordingActivity"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
-            android:screenOrientation="landscape"
+            android:screenOrientation="nosensor"
             android:launchMode="singleTask"
             android:exported="false" />
 
@@ -107,6 +108,8 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <!-- Tras actualizarse sola (device owner): vuelve a arrancar. -->
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 

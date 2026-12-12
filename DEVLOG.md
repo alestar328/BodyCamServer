@@ -2817,3 +2817,74 @@ Pedido por el usuario. Queda una sola línea, sin forzar nada:
 
 - Borradas en local y en remoto: dev_cifrado, dev_login_w1, dev_visor_postroll, dev_login_sin_telefono, dev_whisper_text, dev_device_owner, dev_install_assistant. Todas estaban contenidas en develop.
 - La excepción es dev_install_assistant: sus 2 commits quedan en la etiqueta `aparcado-asistente-instalacion`.
+
+## 2026-12-09 (5) — Arreglo: la app ya no gira los controles del sistema (develop, sin instalar)
+
+Pedido por el usuario sobre el diagnóstico (3).
+
+- Manifest: Main, Recording y LoginActivity pasan de `landscape` a `nosensor`, que es la orientación que ya usa el sistema. La barra, los ajustes rápidos y el menú de apagado deberían verse como en la W1 recién formateada.
+- `OVERLAY_ROTATION_DEGREES` pasa de −90 a 0. `Rotated` solo intercambia ancho y alto con un cuarto de vuelta. Paneles, overlay de grabación, «Send to the server?» y teclado de login ya no se giran.
+- Vista previa: `giroPreview(sensor) = sensor + PREVIEW_GIRO_EXTRA (180)`. Antes era sensor + 90 sobre una ventana ya girada +90; el resultado en el panel es el mismo. Con un cuarto de vuelta se reescala para cubrir la vista.
+- Sin cambios: vídeo grabado, directo y visor, que se orientan con el sensor y no con la pantalla.
+- Tests: GiroPantallaTest (3). 207 en total, 0 fallos; assembleDebug OK.
+- **SIN PROBAR EN LA W1.** Qué mirar al instalar:
+  1. Bajar la barra del sistema con la app delante: debe verse derecha.
+  2. Los paneles (reposo, grabando, pregunta de envío, login) deben leerse derechos.
+  3. La vista previa en pantalla: si sale cabeza abajo, `PREVIEW_GIRO_EXTRA` pasa a 0.
+  4. Si la pantalla entera sale girada, la orientación natural no es la que suponemos.
+  5. Un vídeo grabado y el visor deben salir como antes.
+
+## 2026-12-09 (6) — «SIGN IN» no hacía nada (develop, sin instalar)
+
+- Probado por el usuario: el giro se ve bien, pero pulsar «SIGN IN» no hace nada.
+- Causa (adb): en reposo, delante está RecordingActivity armada, no MainActivity. Su `dispatchTouchEvent` consumía todos los toques salvo con la pregunta de envío abierta, así que el panel nunca recibía el toque. El SOS de ese panel tampoco respondió nunca al dedo.
+- Arreglo: `tocaElPanel(armado, grabando, despierta, hayAviso)`. Si está armada, sin grabar, con la pantalla despierta y sin aviso, el toque pasa al panel.
+- El SOS de ese panel sigue sin ser táctil (`onSos = {}`), como antes: un roce con el uniforme no debe lanzar un SOS. Hacerlo táctil lo decide el usuario.
+- Tapar RecordingActivity con el login no suelta la cámara: no tiene onPause/onStop y `onSurfaceTextureDestroyed` devuelve false. Comprobar en la W1 que el pre-roll sigue tras entrar.
+- 208 tests, 0 fallos; assembleDebug OK.
+
+## 2026-12-12 — La app como propietaria del dispositivo (device owner): código listo, sin probar
+
+Encargo de aeria-nexus-fd por decisión del usuario. Se hace en `develop`, no en una rama propia: el 9-dic el usuario dejó solo tres ramas.
+
+Ya existía de septiembre, sin probar nunca en hardware: DeviceOwner.kt, FalconDeviceAdmin, device_admin.xml y tools/kiosco.sh. Nuevo:
+
+- Permisos de ejecución concedidos solos: política AUTO_GRANT y los 6 permisos peligrosos del manifest (un test comprueba que no falte ninguno).
+- `setUninstallBlocked`: no se puede desinstalar. `adb install -r` sigue funcionando.
+- Hora automática obligatoria: `setAutoTimeRequired` y DISALLOW_CONFIG_DATE_TIME. `ajustarHora` la suelta un momento.
+- DISALLOW_INSTALL_UNKNOWN_SOURCES. DISALLOW_SAFE_BOOT y DISALLOW_FACTORY_RESET ya estaban.
+- **adb cerrado SOLO en release**: DISALLOW_DEBUGGING_FEATURES y ADB_ENABLED=0. En debug se fuerza abierto. Sustituye la regla de septiembre «nunca».
+- La transferencia USB no se bloquea; un test lo vigila.
+- Órdenes de mantenimiento por intent (renunciar, kiosco off, soltar, hora): solo en debug. En release, MainActivity está exportada y cualquier app podría mandarlas.
+- `renunciar()` deshace también lo nuevo: desinstalación, hora, permisos, restricciones y adb.
+- Actualizaciones de Nexus (TOR 128): siendo propietaria, la sesión de PackageInstaller instala sin preguntar. Health: `offered` con detalle `silent`.
+- BootReceiver atiende MY_PACKAGE_REPLACED: tras actualizarse vuelven el servicio y la pantalla.
+- tools/aprovisionar.sh: todas las W1 del hub en paralelo; CSV y un log por unidad.
+  - Pasos: instalar → accesibilidad → permisos → device owner → (ALTA=1: alta IAM) → abrir la app. Con un APK release, abrir la app cierra adb.
+- **Medido en la W1 (solo lectura):** tiene 1 cuenta, la local de contactos de Unisoc (`sprd.com.android.account.phone`), que bloquea `set-device-owner`.
+  - El script esconde Contactos un momento (`pm uninstall -k --user 0`), pone el rol y la devuelve (`install-existing`).
+  - Android Studio instala la app como TEST_ONLY: `dpm remove-active-admin` también sirve de salida.
+- Tests: DeviceOwnerPoliticasTest (5). 213 en total, 0 fallos; assembleDebug OK.
+- **Pendiente:** el usuario instala el APK y después se aprovisiona la W1 (OK dado). Decisión abierta del quiosco (barra del sistema) y de qué pasa con un reformateo.
+
+## 2026-12-12 (2) — Carrusel de botones en pantalla, Bluetooth y wifi desde la app, F3/F4 (develop, sin instalar)
+
+Pedido del usuario: botones en pantalla para lo que hacen los físicos, con deslizamiento horizontal (icono + etiqueta); Bluetooth y wifi gestionados desde la app (la barra del sistema la bloquea el quiosco); formatear desde la app.
+
+- `CarruselBotones.kt` (HorizontalPager). Páginas: REC/STOP, SOS, PTT, LIGHT, IR, BT, WIFI, SIGN IN.
+  - Barra superior con la batería y el teléfono (grabando: ● y el tiempo); puntos de página abajo.
+  - Se ve en reposo y grabando; al empezar o parar de grabar vuelve a la primera página.
+- Grabar y SOS siguen el MISMO camino que los botones físicos: `BtServerService.atenderBoton`, sacado del receptor del firmware, y `botonEnPantalla(keyCode)`.
+  - SOS: mantener 2 s con un anillo de progreso.
+  - PTT: mantener para hablar (`pttEnPantalla`).
+- Toques en la pantalla de grabación (`destinoDelToque`): pregunta → sus botones; aviso → cerrarlo; pantalla en reposo → el primer toque solo despierta; si no, al carrusel.
+  - Grabando, la pantalla vuelve a reposo tras 20 s sin tocar. Sustituye al «un toque alterna reposo ↔ vista previa».
+- `RadiosUnidad.kt`: Bluetooth y wifi on/off y paso a la siguiente red wifi guardada (franja inferior de la página WIFI).
+  - Las redes nuevas, con contraseña, llegarán por el teléfono o Nexus: está sin hacer.
+- IR: `ModoNoche.irForzado` (auto → on → off); null deja decidir al sensor como siempre.
+- LIGHT: la linterna es Camera1 y no funciona con la cámara armada, igual que con el botón. La página lo dice en pantalla.
+- **F3/F4:** `ButtonAccessibilityService` ponía también el IR (F3) y la linterna (F4).
+  - Hoy el servicio está apagado en la W1, pero los guiones de aprovisionamiento lo encienden: un SOS habría encendido el IR y grabar, la linterna.
+  - Ya no consume ninguna tecla.
+- Pendiente (fase B): «Reiniciar la unidad» (borrar lo nuestro sin tocar identidad ni rol) y el borrado de fábrica por orden firmada de Nexus, con contrato a acordar. No hay función para borrar incidentes y la W1 no verifica aún firmas de Nexus.
+- Tests: CarruselBotonesTest (5) y toques en GiroPantallaTest. 218 en total, 0 fallos; assembleDebug OK. SIN INSTALAR ni probar.

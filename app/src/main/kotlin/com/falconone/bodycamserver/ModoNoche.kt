@@ -251,8 +251,31 @@ object ModoNoche {
      * y lo tocan también los comandos IR_ON/IR_OFF del teléfono, así que lo que vale
      * de verdad no se puede dar por sabido.
      */
+    /**
+     * Infrarrojo forzado desde la pantalla (carrusel, 12-dic): null = automático (lo
+     * decide el sensor de luz, como siempre); true o false = lo eligió el agente.
+     */
+    @Volatile var irForzado: Boolean? = null
+        private set
+
+    /** Automático → encendido → apagado → automático. Devuelve el nuevo estado. */
+    fun ciclarIr(): Boolean? {
+        irForzado = siguienteIr(irForzado)
+        val h = handler
+        if (h != null) h.post { aplicarIr() }
+        else irForzado?.let { if (it) HardwareController.irOn() else HardwareController.irOff() }
+        Log.i(TAG, "IR desde la pantalla: ${irForzado ?: "auto"}")
+        return irForzado
+    }
+
+    internal fun siguienteIr(actual: Boolean?): Boolean? = when (actual) {
+        null -> true
+        true -> false
+        false -> null
+    }
+
     private fun aplicarIr() {
-        val encender = !parando && irHaceFalta()
+        val encender = !parando && (irForzado ?: irHaceFalta())
         if (encender) HardwareController.irOn() else HardwareController.irOff()
         irEncendido = encender
     }

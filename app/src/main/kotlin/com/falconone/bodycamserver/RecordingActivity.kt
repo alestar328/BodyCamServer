@@ -199,6 +199,28 @@ class RecordingActivity : ComponentActivity() {
         internal const val VISOR_GIRO_EXTRA = 180
 
         /**
+         * Giro de la vista previa en pantalla sobre el del sensor. Era 90 con las
+         * activities en landscape, donde la ventana ya va girada +90° respecto al
+         * panel: 180° en total. Desde el 9-dic la ventana va en la orientación del
+         * sistema (nosensor), así que el mismo resultado en el panel pide 90° más.
+         * SIN VERIFICAR en la W1: si la vista previa sale cabeza abajo, este número
+         * pasa a 0. No afecta al vídeo grabado, al directo ni al visor (sensor).
+         */
+        internal const val PREVIEW_GIRO_EXTRA = 180
+
+        internal fun giroPreview(sensorDegrees: Int): Int = (sensorDegrees + PREVIEW_GIRO_EXTRA) % 360
+
+        internal enum class Toque { PREGUNTA, CERRAR_AVISO, DESPERTAR, CARRUSEL }
+
+        /** A dónde va un toque en la pantalla de grabación. */
+        internal fun destinoDelToque(hayPregunta: Boolean, hayAviso: Boolean, despierta: Boolean): Toque = when {
+            hayPregunta -> Toque.PREGUNTA
+            hayAviso -> Toque.CERRAR_AVISO
+            !despierta -> Toque.DESPERTAR
+            else -> Toque.CARRUSEL
+        }
+
+        /**
          * Un fotograma RGBA de la GPU al JPEG del visor. Descarta si el anterior aún se
          * está codificando o si no toca: nunca frena el hilo de la GPU.
          */
@@ -371,6 +393,26 @@ class RecordingActivity : ComponentActivity() {
      */
     private var panelState by mutableStateOf(PanelState())
 
+    // ── Carrusel de botones en pantalla (12-dic) ──────────────────────────────
+    private var carrusel by mutableStateOf(EstadoCarrusel())
+    private var mensajeCarrusel: String? = null
+    private var mensajeHasta = 0L
+    private var ultimoToque = 0L
+    private val accionesCarrusel by lazy {
+        AccionesCarrusel(this) { texto ->
+            runOnUiThread {
+                mensajeCarrusel = texto
+                mensajeHasta = SystemClock.elapsedRealtime() + 3_000
+                refrescarCarrusel()
+            }
+        }
+    }
+
+    private fun refrescarCarrusel() {
+        val mensaje = mensajeCarrusel?.takeIf { SystemClock.elapsedRealtime() < mensajeHasta }
+        carrusel = EstadoCarrusel.leer(this, overlayState.elapsed, mensaje)
+    }
+
     private val panelTick = object : Runnable {
         override fun run() {
             val client = BtServerService.connectedClient
@@ -389,6 +431,10 @@ class RecordingActivity : ComponentActivity() {
             )
             // El agente tiene que leer el código: fuera la capa de reposo.
             if (panelState.codigoLogin != null && !screenAwake) setScreenAwake(true)
+            refrescarCarrusel()
+            // Grabando, la pantalla vuelve a reposo tras un rato sin tocarla.
+            if (panelState.codigoLogin == null && !promptHoldsScreen &&
+                hayQueDormir(isRecording, screenAwake, ultimoToque)) setScreenAwake(false)
             mainHandler.postDelayed(this, 1000L)
         }
     }
@@ -568,19 +614,28 @@ class RecordingActivity : ComponentActivity() {
         Log.d(TAG, "Pantalla ${if (awake) "activa" else "en reposo"}")
     }
 
-    // Un toque alterna reposo ↔ preview. Se consume aquí porque en esta pantalla
-    // no hay nada más con lo que interactuar — salvo la pregunta: con ella
-    // abierta los toques son de sus botones Yes/No.
+    // Desde el 12-dic los toques van al carrusel de botones (ver destinoDelToque):
+    // con la pantalla en reposo, el primer toque solo la despierta, para que un roce
+    // no active nada a ciegas. Grabando, vuelve a reposo sola tras un rato sin tocarla.
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (overlayState.prompt != null) return super.dispatchTouchEvent(ev)
-        if (overlayState.aviso != null) {
-            if (ev.actionMasked == MotionEvent.ACTION_DOWN) cerrarAviso()
-            return true
+        val abajo = ev.actionMasked == MotionEvent.ACTION_DOWN
+        when (destinoDelToque(overlayState.prompt != null, overlayState.aviso != null, screenAwake)) {
+            Toque.PREGUNTA -> return super.dispatchTouchEvent(ev)
+            Toque.CERRAR_AVISO -> { if (abajo) cerrarAviso(); return true }
+            Toque.DESPERTAR -> {
+                if (abajo) { setScreenAwake(true); ultimoToque = SystemClock.elapsedRealtime() }
+                return true
+            }
+            Toque.CARRUSEL -> {
+                ultimoToque = SystemClock.elapsedRealtime()
+                if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                    // El estado de lo que se acaba de tocar, sin esperar al segundo.
+                    mainHandler.postDelayed(::refrescarCarrusel, 300)
+                    mainHandler.postDelayed(::refrescarCarrusel, 1_200)
+                }
+                return super.dispatchTouchEvent(ev)
+            }
         }
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN && isRecording) {
-            setScreenAwake(!screenAwake)
-        }
-        return true
     }
 
     // ── Ciclo de vida ─────────────────────────────────────────────────────────
@@ -616,8 +671,11 @@ class RecordingActivity : ComponentActivity() {
                 // En ARMED ya lo pinta el panel; grabando, la capa bajo el contador.
                 codigoLogin = panelState.codigoLogin.takeIf { !panelState.armed },
                 onAnswer = { send -> resolveUploadPrompt(send) },
-                onSos = { toggleSos() },
+                // El SOS táctil va en el carrusel, manteniendo 2 s. Este panel solo se ve
+                // con el código de login en pantalla.
+                onSos = {},
                 onCuenta = { LoginActivity.abrir(this@RecordingActivity) },
+                carrusel = { CarruselBotones(carrusel, accionesCarrusel) },
             )
         }
         root.addView(overlayView, FrameLayout.LayoutParams(
@@ -1254,11 +1312,12 @@ class RecordingActivity : ComponentActivity() {
         textureView.post {
             val w = textureView.width.takeIf { it > 0 } ?: return@post
             val h = textureView.height.takeIf { it > 0 } ?: return@post
+            val giro = giroPreview(sensorDegrees)
             val matrix = Matrix()
-            // El sensor da 90° y el montaje físico añade otros 90°: 180° en preview.
-            // (El comentario decía 45°/135° y no cuadraba con el código; manda el
-            // código, que es lo que se ve derecho en la unidad.)
-            matrix.postRotate(sensorDegrees + 90f, w / 2f, h / 2f)
+            matrix.postRotate(giro.toFloat(), w / 2f, h / 2f)
+            // Con un cuarto de vuelta la imagen girada mide alto × ancho: se reescala
+            // para que cubra la vista. Con la pantalla cuadrada de la W1 no cambia nada.
+            if (giro % 180 == 90) matrix.postScale(w.toFloat() / h, h.toFloat() / w, w / 2f, h / 2f)
             textureView.setTransform(matrix)
         }
     }

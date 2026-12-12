@@ -1,0 +1,336 @@
+package com.falconone.bodycamserver
+
+import android.app.Activity
+import android.os.SystemClock
+import android.view.KeyEvent
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+/**
+ * Botones en pantalla con deslizamiento horizontal (pedido del 12-dic): una página por
+ * función, con su icono y su etiqueta. Tocar la activa.
+ *
+ * Grabar y SOS hacen EXACTAMENTE lo mismo que los botones físicos, por el mismo camino
+ * (BtServerService.botonEnPantalla). El SOS pide mantener [SOS_MANTENER_MS] con un
+ * anillo de progreso: un roce con el uniforme no debe lanzarlo. El PTT es mantener
+ * para hablar, como un walkie.
+ *
+ * Se ve en reposo (anillo armado) y grabando; grabando, la primera página es «STOP».
+ */
+enum class Pagina { GRABAR, SOS, PTT, LINTERNA, IR, BLUETOOTH, WIFI, SESION }
+
+/** El orden de las páginas. Grabar va primero: es lo que más se usa. */
+internal val PAGINAS = Pagina.values().toList()
+
+internal const val SOS_MANTENER_MS = 2_000
+
+data class EstadoCarrusel(
+    val grabando: Boolean = false,
+    /** Tiempo de grabación ya en texto («00:42»), o null. */
+    val elapsed: String? = null,
+    val sos: Boolean = false,
+    val sosConectando: Boolean = false,
+    val ptt: Boolean = false,
+    val linterna: Boolean = false,
+    /** null = automático. */
+    val ir: Boolean? = null,
+    val bluetooth: Boolean = false,
+    val telefono: String? = null,
+    val wifi: Boolean = false,
+    val red: String? = null,
+    /** El agente con sesión (propia o del teléfono), o null. */
+    val agente: String? = null,
+    val bateria: Int? = null,
+    /** Mensaje breve tras una acción (p. ej. «no disponible»), o null. */
+    val mensaje: String? = null,
+) {
+    companion object {
+        /** Lee el estado de la unidad. Barato: se llama cada segundo. */
+        fun leer(activity: Activity, elapsed: String?, mensaje: String?): EstadoCarrusel {
+            val oficial = AgenteDeServicio.oficial()
+            return EstadoCarrusel(
+                grabando = RecordingActivity.isRecording,
+                elapsed = elapsed,
+                sos = LivestreamService.sosActivo || LivestreamService.isStreaming,
+                ptt = LivestreamService.isMicEnabled && !LivestreamService.sosActivo,
+                linterna = TorchController.isOn,
+                ir = ModoNoche.irForzado,
+                bluetooth = RadiosUnidad.bluetoothEncendido(),
+                telefono = BtServerService.connectedClient?.substringBefore(" ("),
+                wifi = RadiosUnidad.wifiEncendido(activity),
+                red = RadiosUnidad.redActual(activity),
+                agente = oficial.takeIf { it !== SinAgente }?.name,
+                bateria = Bateria.nivel.takeIf { it in 0..100 },
+                mensaje = mensaje,
+            )
+        }
+    }
+}
+
+/** Lo que hace cada página. [avisar] enseña un mensaje breve en la página. */
+class AccionesCarrusel(private val activity: Activity, private val avisar: (String) -> Unit) {
+    fun grabar() = BtServerService.botonEnPantalla(KeyEvent.KEYCODE_F4)
+    fun sos() = BtServerService.botonEnPantalla(KeyEvent.KEYCODE_F3)
+    fun ptt(hablar: Boolean) = BtServerService.pttEnPantalla(hablar)
+    fun linterna() {
+        // Camera1: con la cámara armada no se puede (TorchController). Igual que el botón.
+        if (!TorchController.isOn && RecordingActivity.isHoldingCamera) {
+            avisar("Not available while the camera is on"); return
+        }
+        Thread {
+            val estaba = TorchController.isOn
+            val ahora = TorchController.toggle()
+            if (!estaba && !ahora) avisar("Flashlight not available")
+        }.start()
+    }
+    fun ir() { ModoNoche.ciclarIr() }
+    fun bluetooth() { if (!RadiosUnidad.conmutarBluetooth()) avisar("Bluetooth did not respond") }
+    fun wifi() { if (!RadiosUnidad.conmutarWifi(activity)) avisar("Wifi did not respond") }
+    fun siguienteRed() = Thread {
+        val red = RadiosUnidad.siguienteRed(activity)
+        avisar(red?.let { "Connecting to $it" } ?: "No other saved network")
+    }.start()
+    fun sesion() = LoginActivity.abrir(activity)
+}
+
+// ── Textos (puros, para los tests) ────────────────────────────────────────────
+
+internal fun textoIr(ir: Boolean?): String = when (ir) { null -> "AUTO"; true -> "ON"; false -> "OFF" }
+internal fun textoOnOff(on: Boolean): String = if (on) "ON" else "OFF"
+
+// ── UI ────────────────────────────────────────────────────────────────────────
+
+private val FONDO = Color(0xFF12121C)
+private val ROJO = Color(0xFFC0392B)
+private val ROJO_OSCURO = Color(0xFF6E1F18)
+private val VERDE = Color(0xFF2ECC71)
+private val GRIS = Color(0xFF8A8A8A)
+private val AZUL = Color(0xFF1565C0)
+private val AMBAR = Color(0xFFF0A500)
+private val ICONO = 64.dp
+private val ETIQUETA = 24.dp
+private val DETALLE = 15.dp
+private val BARRA = 15.dp
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun CarruselBotones(estado: EstadoCarrusel, acciones: AccionesCarrusel?) {
+    val pager = rememberPagerState(pageCount = { PAGINAS.size })
+    // Al empezar o parar de grabar, a la primera página: «STOP» a mano.
+    LaunchedEffect(estado.grabando) { pager.scrollToPage(0) }
+    Column(Modifier.fillMaxSize().background(FONDO).padding(4.dp)) {
+        BarraSuperior(estado)
+        HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth().weight(1f)) { i ->
+            PaginaDelCarrusel(PAGINAS[i], estado, acciones)
+        }
+        Puntos(PAGINAS.size, pager.currentPage)
+    }
+}
+
+@Composable
+private fun BarraSuperior(e: EstadoCarrusel) {
+    Row(Modifier.fillMaxWidth().height(20.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            e.bateria?.let { "BAT $it%" }.orEmpty(),
+            color = if ((e.bateria ?: 100) < BATERIA_BAJA) ROJO else GRIS,
+            fontSize = BARRA.asFixedSp(), fontWeight = FontWeight.Bold,
+        )
+        Spacer(Modifier.weight(1f))
+        if (e.grabando) Text("● ${e.elapsed.orEmpty()}", color = ROJO, fontSize = BARRA.asFixedSp(), fontWeight = FontWeight.Bold)
+        else Text(if (e.telefono != null) "PHONE" else "", color = VERDE, fontSize = BARRA.asFixedSp(), fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun Puntos(n: Int, actual: Int) {
+    Row(Modifier.fillMaxWidth().height(12.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        repeat(n) { i ->
+            Box(Modifier.padding(horizontal = 3.dp).size(if (i == actual) 8.dp else 5.dp)
+                .background(if (i == actual) Color.White else GRIS, CircleShape))
+        }
+    }
+}
+
+@Composable
+private fun PaginaDelCarrusel(p: Pagina, e: EstadoCarrusel, a: AccionesCarrusel?) {
+    when (p) {
+        Pagina.GRABAR -> Tocable(a?.let { it::grabar }) {
+            Canvas(Modifier.size(ICONO)) {
+                if (e.grabando) drawRect(ROJO, topLeft = Offset(size.width * 0.2f, size.height * 0.2f), size = Size(size.width * 0.6f, size.height * 0.6f))
+                else drawCircle(ROJO, radius = size.minDimension * 0.4f)
+            }
+            Etiqueta(if (e.grabando) "STOP" else "REC", if (e.grabando) ROJO else Color.White)
+            Detalle(e.mensaje ?: if (e.grabando) "Tap to stop" else "Tap to record")
+        }
+        Pagina.SOS -> MantenerSos(e, a)
+        Pagina.PTT -> MantenerPtt(e, a)
+        Pagina.LINTERNA -> Tocable(a?.let { it::linterna }) {
+            Icono(R.drawable.ic_linterna, if (e.linterna) AMBAR else Color.White)
+            Etiqueta("LIGHT ${textoOnOff(e.linterna)}")
+            Detalle(e.mensaje ?: "Tap to switch")
+        }
+        Pagina.IR -> Tocable(a?.let { it::ir }) {
+            Icono(R.drawable.ic_noche, if (e.ir == true) AMBAR else Color.White)
+            Etiqueta("IR ${textoIr(e.ir)}")
+            Detalle(e.mensaje ?: "Tap: auto → on → off")
+        }
+        Pagina.BLUETOOTH -> Tocable(a?.let { it::bluetooth }) {
+            Icono(R.drawable.ic_bluetooth, if (e.bluetooth) AZUL else GRIS)
+            Etiqueta("BT ${textoOnOff(e.bluetooth)}")
+            Detalle(e.mensaje ?: e.telefono ?: if (e.bluetooth) "No phone" else "Tap to switch on")
+        }
+        Pagina.WIFI -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.fillMaxWidth().weight(1f).clickable(enabled = a != null) { a?.wifi() },
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Icono(R.drawable.ic_wifi, if (e.wifi) VERDE else GRIS)
+                Etiqueta("WIFI ${textoOnOff(e.wifi)}")
+            }
+            // La franja de abajo cambia de red; el resto enciende o apaga.
+            Box(Modifier.fillMaxWidth().height(34.dp).background(Color(0xFF2C3446), RoundedCornerShape(6.dp))
+                .clickable(enabled = a != null && e.wifi) { a?.siguienteRed() }, contentAlignment = Alignment.Center) {
+                Detalle(e.mensaje ?: e.red?.let { "$it  ›" } ?: if (e.wifi) "No network  ›" else "Off")
+            }
+        }
+        Pagina.SESION -> Tocable(a?.let { it::sesion }) {
+            Icono(R.drawable.ic_persona, if (e.agente != null) VERDE else Color.White)
+            Etiqueta(if (e.agente != null) "SIGNED IN" else "SIGN IN", if (e.agente != null) VERDE else Color.White)
+            Detalle(e.agente ?: "Badge and PIN")
+        }
+    }
+}
+
+@Composable
+private fun Tocable(onClick: (() -> Unit)?, contenido: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().clickable(enabled = onClick != null) { onClick?.invoke() },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) { contenido() }
+}
+
+@Composable
+private fun Icono(@DrawableRes id: Int, color: Color) =
+    Icon(painterResource(id), contentDescription = null, tint = color, modifier = Modifier.size(ICONO))
+
+@Composable
+private fun Etiqueta(texto: String, color: Color = Color.White) =
+    Text(texto, color = color, fontSize = ETIQUETA.asFixedSp(), fontWeight = FontWeight.Bold, maxLines = 1)
+
+@Composable
+private fun Detalle(texto: String) =
+    Text(texto, color = GRIS, fontSize = DETALLE.asFixedSp(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 4.dp))
+
+/** SOS: mantener [SOS_MANTENER_MS] con un anillo que se llena; soltar antes lo cancela. */
+@Composable
+private fun MantenerSos(e: EstadoCarrusel, a: AccionesCarrusel?) {
+    val progreso = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    Column(
+        Modifier.fillMaxSize().pointerInput(a) {
+            if (a == null) return@pointerInput
+            detectTapGestures(onPress = {
+                var job: Job? = null
+                job = scope.launch {
+                    progreso.snapTo(0f)
+                    progreso.animateTo(1f, tween(SOS_MANTENER_MS, easing = LinearEasing))
+                    a.sos()
+                }
+                tryAwaitRelease()
+                job.cancel()
+                scope.launch { progreso.snapTo(0f) }
+            })
+        },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(ICONO + 12.dp)) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawCircle(if (e.sos) ROJO else ROJO_OSCURO)
+                if (progreso.value > 0f) drawArc(Color.White, -90f, 360f * progreso.value, false, style = Stroke(width = 8f))
+            }
+            Text("SOS", color = Color.White, fontSize = 22.dp.asFixedSp(), fontWeight = FontWeight.Bold)
+        }
+        Etiqueta(if (e.sos) "SOS ON" else "SOS", if (e.sos) ROJO else Color.White)
+        Detalle(if (e.sos) "Hold 2 s to stop" else "Hold 2 s")
+    }
+}
+
+/** PTT: hablar mientras se mantiene, como el botón F2 de un walkie. */
+@Composable
+private fun MantenerPtt(e: EstadoCarrusel, a: AccionesCarrusel?) {
+    Column(
+        Modifier.fillMaxSize()
+            .background(if (e.ptt) Color(0xFF1B5E20) else Color.Transparent, RoundedCornerShape(8.dp))
+            .pointerInput(a) {
+                if (a == null) return@pointerInput
+                detectTapGestures(onPress = {
+                    a.ptt(true)
+                    tryAwaitRelease()
+                    a.ptt(false)
+                })
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icono(R.drawable.ic_mic, if (e.ptt) VERDE else Color.White)
+        Etiqueta(if (e.ptt) "TALKING" else "PTT", if (e.ptt) VERDE else Color.White)
+        Detalle(e.mensaje ?: "Hold to talk")
+    }
+}
+
+/** Marca de tiempo para dormir la pantalla grabando tras [INACTIVIDAD_GRABANDO_MS] sin tocar. */
+internal const val INACTIVIDAD_GRABANDO_MS = 20_000L
+internal fun hayQueDormir(grabando: Boolean, despierta: Boolean, ultimoToque: Long, ahora: Long = SystemClock.elapsedRealtime()) =
+    grabando && despierta && ahora - ultimoToque > INACTIVIDAD_GRABANDO_MS
+
+@Preview(widthDp = 190, heightDp = 190)
+@Composable
+private fun PreviewCarrusel() = CarruselBotones(EstadoCarrusel(bateria = 82, telefono = "Redmi"), null)
+
+@Preview(widthDp = 190, heightDp = 190)
+@Composable
+private fun PreviewCarruselGrabando() = CarruselBotones(EstadoCarrusel(grabando = true, elapsed = "00:42", bateria = 15), null)

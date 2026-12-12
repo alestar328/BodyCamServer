@@ -74,6 +74,27 @@ class BtServerService : Service() {
         // Nombre y MAC del teléfono conectado, o null sin cliente.
         @Volatile var connectedClient: String? = null
             private set
+
+        @Volatile private var instancia: BtServerService? = null
+
+        /**
+         * Botón de la pantalla (carrusel, 12-dic): hace EXACTAMENTE lo mismo que el
+         * botón físico [keyCode] (F3 SOS, F4 grabar), por el mismo camino.
+         */
+        fun botonEnPantalla(keyCode: Int) {
+            instancia?.let { s -> s.executor.execute { s.atenderBoton(keyCode) } }
+                ?: Log.w(TAG, "botón en pantalla $keyCode sin servicio")
+        }
+
+        /**
+         * PTT de la pantalla, mantener para hablar: [hablar] true al pulsar y false al
+         * soltar. Conmuta con el mismo accionPtt que F2, solo si hace falta.
+         */
+        fun pttEnPantalla(hablar: Boolean) {
+            instancia?.let { s ->
+                s.executor.execute { if (LivestreamService.isMicEnabled != hablar) s.accionPtt() }
+            }
+        }
     }
 
     private val executor = Executors.newCachedThreadPool()
@@ -260,9 +281,20 @@ class BtServerService : Service() {
             // Run on executor so RtcEngine.create/destroy don't block the main thread.
             // This keeps sideKeyReceiver fast (<5ms) so onKeyDown arrives while debounce
             // is still active (within 300ms) and gets correctly discarded.
+            executor.execute { atenderBoton(keyCode) }
+        }
+    }
+
+    /**
+     * Lo que hace cada botón. Lo comparten el botón físico (sideKeyReceiver) y el de
+     * la pantalla ([botonEnPantalla]). Corre en el executor.
+     */
+    private fun atenderBoton(keyCode: Int) {
+        run {
+            val context: Context = this
             when (keyCode) {
-                KeyEvent.KEYCODE_F2 -> executor.execute(::accionPtt)
-                KeyEvent.KEYCODE_F3 -> executor.execute {
+                KeyEvent.KEYCODE_F2 -> accionPtt()
+                KeyEvent.KEYCODE_F3 -> run {
                     if (LivestreamService.sosActivo) {
                         Log.d(TAG, "SideKey F3 → STREAM STOP")
                         LivestreamService.stop()
@@ -276,13 +308,13 @@ class BtServerService : Service() {
                         if (ok) enviarPosicionDelSos()
                     }
                 }
-                KeyEvent.KEYCODE_F4 -> executor.execute {
+                KeyEvent.KEYCODE_F4 -> run {
                     // Rebote del mismo botón que acaba de parar: sin esto se leía
                     // isRecording=false y arrancaba otra grabación encima de la
                     // pregunta de envío, con la pantalla apagándose acto seguido.
                     if (RecordingActivity.ignoreRecordKey()) {
                         Log.d(TAG, "SideKey F4 descartado: pregunta de envío recién abierta")
-                        return@execute
+                        return@run
                     }
                     if (RecordingActivity.isRecording) {
                         Log.d(TAG, "SideKey F4 → STOP recording")
@@ -353,6 +385,7 @@ class BtServerService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instancia = this
         Log.d(TAG, "BtServerService onCreate")
         // Arranca en modo día (IR apagado, filtro puesto) y a partir de ahí decide la luz.
         ModoNoche.arrancar()
@@ -434,6 +467,7 @@ class BtServerService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        if (instancia === this) instancia = null
         // Mismo apagado que el del botón de encendido: para el modo noche con su
         // veto, baja el IR, el LED y la linterna, y devuelve el filtro a modo día.
         ApagadoReceiver.apagarTodasLasLuces("servicio parado")

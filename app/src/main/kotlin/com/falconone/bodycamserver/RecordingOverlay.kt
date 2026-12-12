@@ -46,8 +46,13 @@ import androidx.compose.ui.unit.dp
  *
  * ## El giro
  *
+ * Desde el 9-dic las activities van en `nosensor` y [OVERLAY_ROTATION_DEGREES]
+ * vale 0: la pantalla se lee igual que el sistema y la barra de la W1 no se tumba.
+ * Antes iban en landscape y todo se compensaba con −90°; lo que sigue explica
+ * aquel montaje, que se conserva por si un modelo lo necesitara.
+ *
  * Estas vistas se dibujan con la orientación que reporta el sistema, que en esta
- * unidad no coincide con cómo se lee la pantalla. El preview de cámara ya lo
+ * unidad no coincidía con cómo se lee la pantalla. El preview de cámara ya lo
  * compensa por su lado con una `Matrix` (`applyPreviewTransform`), pero eso solo
  * afecta al `TextureView`, no a lo que va encima.
  *
@@ -56,7 +61,7 @@ import androidx.compose.ui.unit.dp
  * y se centra: ya rotada, cubre la pantalla exacta. Compose invierte la matriz
  * para el táctil, de modo que Yes/No se pulsan donde se ven.
  */
-const val OVERLAY_ROTATION_DEGREES = -90f
+const val OVERLAY_ROTATION_DEGREES = 0f
 
 /**
  * Pregunta de envío en curso. [label] es lo que se enseña bajo la pregunta —
@@ -142,9 +147,20 @@ fun RecordingOverlay(
     officer: Officer = AgenteDeServicio.oficial(),
     /** Código del login en pantalla (SesionLogin), o null. */
     codigoLogin: String? = null,
+    /**
+     * Botones en pantalla con deslizamiento (CarruselBotones, 12-dic). Si no es null,
+     * sustituye al panel de buffer y al contador mientras no haya pregunta, aviso ni
+     * código de login en pantalla.
+     */
+    carrusel: (@Composable () -> Unit)? = null,
     rotationDegrees: Float = OVERLAY_ROTATION_DEGREES,
 ) {
     Box(Modifier.fillMaxSize()) {
+        val conCarrusel = carrusel != null && state.prompt == null && state.aviso == null &&
+            panel?.codigoLogin == null && codigoLogin == null
+        if (conCarrusel) {
+            Rotated(rotationDegrees) { carrusel!!() }
+        } else {
         // Orden = profundidad: panel de buffer al fondo, contador y capa de
         // reposo encima, y la pregunta por encima de todo.
         if (panel != null && state.prompt == null && state.aviso == null) {
@@ -175,6 +191,8 @@ fun RecordingOverlay(
                 }
             }
         }
+
+        } // fin del modo sin carrusel
 
         if (state.covered) {
             Box(Modifier.fillMaxSize().background(Color.Black))
@@ -211,10 +229,15 @@ fun RecordingOverlay(
 @Composable
 internal fun Rotated(rotationDegrees: Float, content: @Composable BoxScope.() -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Solo con un cuarto de vuelta se intercambian ancho y alto.
+        val cuarto = ((rotationDegrees % 180f) + 180f) % 180f == 90f
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
-                .requiredSize(width = maxHeight, height = maxWidth)
+                .requiredSize(
+                    width = if (cuarto) maxHeight else maxWidth,
+                    height = if (cuarto) maxWidth else maxHeight,
+                )
                 .rotate(rotationDegrees),
             content = content,
         )

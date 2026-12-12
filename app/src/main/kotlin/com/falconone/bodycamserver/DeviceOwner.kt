@@ -32,15 +32,19 @@ import android.util.Log
  *
  * ## Las dos reglas que no se tocan
  *
- * 1. **`DISALLOW_DEBUGGING_FEATURES` no se pone nunca.** Esa restricción apaga
- *    adb, y adb es la única vía de diagnóstico, de actualización de la app y de
- *    recuperación de esta unidad. Con el kiosco puesto y sin adb, una app que no
- *    arranque deja el aparato muerto y solo lo revive un borrado desde recovery.
- *    De hecho [aplicarPoliticas] hace lo contrario: **fuerza** `ADB_ENABLED`.
- * 2. **Siempre hay salida.** [renunciar] quita el rol sin borrar nada, y
+ * 1. **adb solo se cierra en la versión release** (decisión del usuario del
+ *    12-dic-2026, que sustituye a la regla de septiembre «nunca»). En debug,
+ *    [aplicarPoliticas] **fuerza** `ADB_ENABLED` y quita `DISALLOW_DEBUGGING_FEATURES`.
+ *    En release pone las dos cosas al revés: sin adb, la única forma de arreglar una
+ *    unidad es una actualización desde Nexus (TOR 128, instalación silenciosa), y
+ *    si la app no arranca, un borrado desde recovery. Por eso una release se prueba
+ *    en una unidad antes de aprovisionar la tanda.
+ * 2. **Siempre hay salida en debug.** [renunciar] quita el rol sin borrar nada, y
  *    [soltarPantalla] deja la app sin anclar. Las dos se alcanzan por adb con
  *    `am start` (ver [atenderOrdenDeMantenimiento]), incluso con el kiosco puesto:
- *    el anclaje bloquea las apps de terceros, no los intents a la nuestra.
+ *    el anclaje bloquea las apps de terceros, no los intents a la nuestra. En
+ *    release esas órdenes se ignoran: MainActivity está exportada y cualquier app
+ *    podría mandarlas.
  *
  * ## Lo que NO se restringe, a propósito
  *
@@ -190,43 +194,86 @@ object DeviceOwner {
             )
         }.onFailure { Log.e(TAG, "No se pudo conceder el permiso de ubicación", it) }
 
+        // Los permisos de ejecución, todos concedidos sin diálogo (12-dic). Los dos
+        // de arriba quedan por historia; aquí van todos, y la política AUTO_GRANT
+        // cubre los que se añadan en versiones futuras.
+        runCatching { dpm.setPermissionPolicy(admin, DevicePolicyManager.PERMISSION_POLICY_AUTO_GRANT) }
+            .onFailure { Log.e(TAG, "No se pudo fijar la política de permisos", it) }
+        PERMISOS_DE_EJECUCION.forEach { permiso ->
+            runCatching {
+                dpm.setPermissionGrantState(admin, paquete, permiso, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)
+            }.onFailure { Log.e(TAG, "No se pudo conceder $permiso", it) }
+        }
+
+        // No se puede desinstalar. `adb install -r` (actualizar) sigue funcionando;
+        // cambiar la clave de firma exige renunciar antes (ver renunciar()).
+        runCatching { dpm.setUninstallBlocked(admin, paquete, true) }
+            .onFailure { Log.e(TAG, "No se pudo bloquear la desinstalación", it) }
+
         esconderAppsDelFabricante(dpm, admin, context)
 
-        Log.i(TAG, "Políticas aplicadas (anclaje pedido: ${kioscoPedido(context)})")
+        Log.i(TAG, "Políticas aplicadas (anclaje pedido: ${kioscoPedido(context)}, adb cerrado: ${!BuildConfig.DEBUG})")
     }
 
+    /**
+     * Las restricciones de usuario que se ponen. Pura, para los tests.
+     *
+     * - `DISALLOW_FACTORY_RESET`: el borrado desde los ajustes se lleva el rol y la
+     *   evidencia sin subir. No protege del borrado por recovery con los botones
+     *   físicos: eso no lo para ninguna política.
+     * - `DISALLOW_SAFE_BOOT`: el modo seguro arranca sin apps de terceros; sería
+     *   salir del kiosco reiniciando.
+     * - `DISALLOW_CONFIG_DATE_TIME`: la hora es parte de la evidencia (rótulo y
+     *   manifiesto). Junto a setAutoTimeRequired, la hora automática es obligatoria.
+     * - `DISALLOW_INSTALL_UNKNOWN_SOURCES`: ninguna app puede instalar APKs. No afecta
+     *   a `adb install` ni a la instalación silenciosa del device owner (TOR 128).
+     * - `DISALLOW_DEBUGGING_FEATURES`: SOLO en release (ver la cabecera).
+     *
+     * NO se pone `DISALLOW_USB_FILE_TRANSFER`: la descarga por USB/dock está sin decidir.
+     */
+    internal fun restriccionesPara(debug: Boolean): List<String> = buildList {
+        add(UserManager.DISALLOW_FACTORY_RESET)
+        add(UserManager.DISALLOW_SAFE_BOOT)
+        add(UserManager.DISALLOW_CONFIG_DATE_TIME)
+        add(UserManager.DISALLOW_ADD_USER)
+        add(UserManager.DISALLOW_CREATE_WINDOWS)
+        add(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES)
+        if (!debug) add(UserManager.DISALLOW_DEBUGGING_FEATURES)
+    }
+
+    /** Todas las que alguna versión ha podido poner: renunciar() las quita todas. */
+    private val TODAS_LAS_RESTRICCIONES = restriccionesPara(debug = false)
+
+    /** Los permisos peligrosos del manifest: se conceden sin diálogo. */
+    internal val PERMISOS_DE_EJECUCION = listOf(
+        Manifest.permission.CAMERA,
+        Manifest.permission.RECORD_AUDIO,
+        Manifest.permission.ACCESS_FINE_LOCATION,
+        Manifest.permission.READ_PHONE_STATE,
+        Manifest.permission.READ_EXTERNAL_STORAGE,
+        Manifest.permission.WRITE_EXTERNAL_STORAGE,
+    )
+
     private fun restricciones(dpm: DevicePolicyManager, admin: ComponentName) {
-        // OJO: DISALLOW_DEBUGGING_FEATURES no está y no debe estar. Ver la
-        // cabecera de este fichero.
-        val puestas = listOf(
-            // El borrado desde los ajustes se lleva el rol y la evidencia sin subir.
-            // No protege del borrado por recovery con los botones físicos: eso no
-            // lo para ninguna política.
-            UserManager.DISALLOW_FACTORY_RESET,
-            // El modo seguro arranca sin apps de terceros: sería salir del kiosco
-            // reiniciando.
-            UserManager.DISALLOW_SAFE_BOOT,
-            // La hora es parte de la evidencia: el rótulo quemado en el vídeo y el
-            // manifiesto del incidente salen de ella. Solo la ajusta el técnico,
-            // con ajustarHora().
-            UserManager.DISALLOW_CONFIG_DATE_TIME,
-            UserManager.DISALLOW_ADD_USER,
-            UserManager.DISALLOW_CREATE_WINDOWS,
-        )
-        puestas.forEach { restriccion ->
+        val debug = BuildConfig.DEBUG
+        restriccionesPara(debug).forEach { restriccion ->
             runCatching { dpm.addUserRestriction(admin, restriccion) }
                 .onFailure { Log.e(TAG, "No se pudo aplicar $restriccion", it) }
         }
-        // Por si una unidad quedó con ella puesta de una versión anterior de la app:
-        // quitarla cuesta una línea y devuelve el acceso por adb.
-        runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES) }
+        // En debug, por si la unidad viene de una release: devuelve el acceso por adb.
+        if (debug) runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES) }
+        // Hora automática obligatoria (integridad de la evidencia).
+        @Suppress("DEPRECATION")
+        runCatching { dpm.setAutoTimeRequired(admin, true) }
+            .onFailure { Log.e(TAG, "No se pudo exigir la hora automática", it) }
     }
 
     private fun ajustesGlobales(dpm: DevicePolicyManager, admin: ComponentName) {
-        // adb encendido por política: que un reinicio o un manotazo en ajustes no
-        // nos deje fuera de la unidad.
-        runCatching { dpm.setGlobalSetting(admin, Settings.Global.ADB_ENABLED, "1") }
-            .onFailure { Log.e(TAG, "No se pudo forzar ADB_ENABLED", it) }
+        // adb: encendido por política en debug (que un reinicio o un manotazo en
+        // ajustes no nos deje fuera) y apagado en release (decisión del 12-dic).
+        val adb = if (BuildConfig.DEBUG) "1" else "0"
+        runCatching { dpm.setGlobalSetting(admin, Settings.Global.ADB_ENABLED, adb) }
+            .onFailure { Log.e(TAG, "No se pudo fijar ADB_ENABLED=$adb", it) }
         // Con el cable puesto, la pantalla no se duerme: en banco se depura sin
         // estar despertándola, y en el cargador la unidad enseña su estado.
         // 7 = AC | USB | inalámbrico.
@@ -330,6 +377,10 @@ object DeviceOwner {
         if (!esPropietario(context) || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
         val dpm = dpm(context)
         val admin = admin(context)
+        // setTime exige la hora automática apagada, y la política la exige encendida:
+        // se suelta para esto. La próxima aplicarPoliticas la vuelve a exigir.
+        @Suppress("DEPRECATION")
+        runCatching { dpm.setAutoTimeRequired(admin, false) }
         runCatching { dpm.setGlobalSetting(admin, Settings.Global.AUTO_TIME, "0") }
         return runCatching { dpm.setTime(admin, epocaMs) }
             .onSuccess { Log.i(TAG, "Hora ajustada a $epocaMs: $it") }
@@ -353,13 +404,12 @@ object DeviceOwner {
         val paquete = context.packageName
 
         APPS_DEL_FABRICANTE.forEach { p -> runCatching { dpm.setApplicationHidden(admin, p, false) } }
-        listOf(
-            UserManager.DISALLOW_FACTORY_RESET,
-            UserManager.DISALLOW_SAFE_BOOT,
-            UserManager.DISALLOW_CONFIG_DATE_TIME,
-            UserManager.DISALLOW_ADD_USER,
-            UserManager.DISALLOW_CREATE_WINDOWS,
-        ).forEach { r -> runCatching { dpm.clearUserRestriction(admin, r) } }
+        TODAS_LAS_RESTRICCIONES.forEach { r -> runCatching { dpm.clearUserRestriction(admin, r) } }
+        runCatching { dpm.setGlobalSetting(admin, Settings.Global.ADB_ENABLED, "1") }
+        @Suppress("DEPRECATION")
+        runCatching { dpm.setAutoTimeRequired(admin, false) }
+        runCatching { dpm.setUninstallBlocked(admin, paquete, false) }
+        runCatching { dpm.setPermissionPolicy(admin, DevicePolicyManager.PERMISSION_POLICY_PROMPT) }
         runCatching { dpm.setStatusBarDisabled(admin, false) }
         runCatching { dpm.clearPackagePersistentPreferredActivities(admin, paquete) }
         runCatching { dpm.setPermittedAccessibilityServices(admin, null) }
@@ -398,7 +448,18 @@ object DeviceOwner {
      * TODO: mover las órdenes al canal Bluetooth con el teléfono emparejado, que ya
      * va autenticado con el certificado de la unidad (ver `BodycamIdentity`).
      */
+    /**
+     * Si una orden de mantenimiento por intent se atiende. En release solo las que no
+     * abren la unidad: MainActivity está exportada y cualquier app podría mandarlas.
+     */
+    internal fun ordenPermitida(orden: String, debug: Boolean): Boolean =
+        debug || orden in setOf("kiosco on", "admin politicas", "admin reboot")
+
     fun Activity.atenderOrdenDeMantenimiento(intent: Intent) {
+        val debug = BuildConfig.DEBUG
+        intent.getStringExtra("kiosco")?.let { if (!ordenPermitida("kiosco $it", debug)) { Log.w(TAG, "orden kiosco=$it ignorada en release"); return } }
+        intent.getStringExtra("admin")?.let { if (!ordenPermitida("admin $it", debug)) { Log.w(TAG, "orden admin=$it ignorada en release"); return } }
+        if (intent.getLongExtra("hora", 0L) > 0L && !debug) { Log.w(TAG, "orden hora ignorada en release"); return }
         when (intent.getStringExtra("kiosco")) {
             "on" -> {
                 anotarKiosco(this, true)

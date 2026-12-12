@@ -16,17 +16,13 @@ private const val TAG = "FalconKeys"
  *
  * Button layout (YIMAO W1):
  *   F2 = PTT                  → NO se toca aquí; lo lleva BtServerService
- *   F3 = side button top      → IR LED on/off toggle
- *   F4 = side button bottom   → linterna
+ *   F3 = SOS                  → NO se toca aquí; lo lleva BtServerService
+ *   F4 = grabar               → NO se toca aquí; lo lleva BtServerService
  *
- * OJO: lo que F3 y F4 hacen aquí (IR y linterna) no coincide con el mapa de
- * BtServerService (livestream y grabación). La contradicción es anterior al PTT y
- * sigue abierta; este servicio está desactivado en la unidad, así que hoy manda el
- * broadcast.
+ * Resuelto el 12-dic: aquí F3 y F4 ponían el IR y la linterna, en contra del mapa
+ * de BtServerService. Ya no se consume ninguna tecla.
  */
 class ButtonAccessibilityService : AccessibilityService() {
-
-    private var irEnabled = false
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
         if (event.action != KeyEvent.ACTION_DOWN) return false
@@ -38,18 +34,11 @@ class ButtonAccessibilityService : AccessibilityService() {
             // este onKeyEvent (que llega al PULSAR) se separarían más que los
             // 300 ms de ButtonDebounce en cualquier pulsación larga, y el micro se
             // abriría y cerraría de golpe. Se deja pasar sin consumir.
-            KeyEvent.KEYCODE_F2 -> false
-            KeyEvent.KEYCODE_F3 -> {
-                irEnabled = !irEnabled
-                if (irEnabled) HardwareController.irOn() else HardwareController.irOff()
-                Log.d(TAG, "F3 → IR ${if (irEnabled) "ON" else "OFF"}")
-                true
-            }
-            KeyEvent.KEYCODE_F4 -> {
-                val on = TorchController.toggle()
-                Log.d(TAG, "F4 → Torch ${if (on) "ON" else "OFF"}")
-                true
-            }
+            // F3 (SOS) y F4 (grabar) los lleva SOLO el broadcast del firmware en
+            // BtServerService. Hasta el 12-dic este servicio les ponía además el IR y
+            // la linterna: con el servicio encendido (lo encienden los guiones de
+            // aprovisionamiento), un SOS encendía el IR y grabar, la linterna. La
+            // linterna y el IR están ahora en el carrusel de la pantalla.
             else -> false
         }
     }

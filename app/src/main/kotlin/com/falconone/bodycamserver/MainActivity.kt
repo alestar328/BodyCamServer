@@ -66,11 +66,10 @@ import androidx.compose.ui.unit.dp
  *  - **Un solo objetivo táctil.** La bodycam va sujeta al uniforme: se opera con
  *    las teclas físicas o desde el teléfono. El SOS se queda porque es lo único
  *    que puede hacer falta a ciegas.
- *  - **La pantalla va girada.** El panel se dibuja dentro de `Rotated`, con el
- *    mismo [OVERLAY_ROTATION_DEGREES] del overlay de grabación, y la activity va
- *    fijada a `landscape` en el manifest igual que RecordingActivity: las dos
- *    pantallas enseñan el mismo `ControlPanel` y tienen que leerse igual. Los
- *    `@Preview` de abajo lo llaman sin girar, que es como se lee de verdad.
+ *  - **La pantalla no se gira.** Las activities van en `nosensor`, la orientación
+ *    que ya usa el sistema, para no tumbar la barra ni los ajustes rápidos de la
+ *    W1. El panel sigue dentro de `Rotated` con [OVERLAY_ROTATION_DEGREES] (0 desde
+ *    el 9-dic) por si un modelo lo necesitara. Los `@Preview` lo llaman sin girar.
  *
  * RecordingActivity sigue en Views: lleva un TextureView atado a Camera2 y las
  * capas giradas del overlay, que no ganan nada pasando a Compose.
@@ -78,6 +77,20 @@ import androidx.compose.ui.unit.dp
 class MainActivity : ComponentActivity() {
 
     private var panel by mutableStateOf(PanelState())
+
+    // Carrusel de botones (12-dic): el mismo que la pantalla de grabación.
+    private var carrusel by mutableStateOf(EstadoCarrusel())
+    private var mensajeCarrusel: String? = null
+    private var mensajeHasta = 0L
+    private val accionesCarrusel by lazy {
+        AccionesCarrusel(this) { texto ->
+            runOnUiThread {
+                mensajeCarrusel = texto
+                mensajeHasta = android.os.SystemClock.elapsedRealtime() + 3_000
+                refresh()
+            }
+        }
+    }
 
     private val handler = Handler(Looper.getMainLooper())
 
@@ -101,6 +114,8 @@ class MainActivity : ComponentActivity() {
      * una sola vez y se quedaba puesto aunque el teléfono ya estuviera conectado.
      */
     private fun refresh() {
+        val mensaje = mensajeCarrusel?.takeIf { android.os.SystemClock.elapsedRealtime() < mensajeHasta }
+        carrusel = EstadoCarrusel.leer(this, null, mensaje)
         val client = BtServerService.connectedClient
         panel = PanelState(
             link = when {
@@ -141,7 +156,12 @@ class MainActivity : ComponentActivity() {
             // el panel salía tumbado hasta que la de grabación se ponía encima.
             // Mismo giro y mismo [Rotated] que el overlay, para que no se separen.
             Rotated(OVERLAY_ROTATION_DEGREES) {
-                ControlPanel(state = panel, onSos = ::toggleLivestream, onCuenta = { LoginActivity.abrir(this@MainActivity) })
+                // El código del login manda; si no, el carrusel de botones (12-dic).
+                if (panel.codigoLogin != null) {
+                    ControlPanel(state = panel, onSos = ::toggleLivestream, onCuenta = { LoginActivity.abrir(this@MainActivity) })
+                } else {
+                    CarruselBotones(carrusel, accionesCarrusel)
+                }
             }
         }
 
