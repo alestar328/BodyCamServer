@@ -10,7 +10,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,8 +30,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.composed
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -47,7 +49,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /**
  * Botones en pantalla con deslizamiento horizontal (pedido del 12-dic): una página por
@@ -83,6 +87,10 @@ data class EstadoCarrusel(
     val red: String? = null,
     /** El agente con sesión (propia o del teléfono), o null. */
     val agente: String? = null,
+    /** Su placa (badge), o null sin sesión. */
+    val placa: String? = null,
+    /** Hora de la unidad («14:32»), para la línea del agente. */
+    val hora: String? = null,
     val bateria: Int? = null,
     /** Mensaje breve tras una acción (p. ej. «no disponible»), o null. */
     val mensaje: String? = null,
@@ -103,6 +111,8 @@ data class EstadoCarrusel(
                 wifi = RadiosUnidad.wifiEncendido(activity),
                 red = RadiosUnidad.redActual(activity),
                 agente = oficial.takeIf { it !== SinAgente }?.name,
+                placa = oficial.takeIf { it !== SinAgente }?.badge,
+                hora = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date()),
                 bateria = Bateria.nivel.takeIf { it in 0..100 },
                 mensaje = mensaje,
             )
@@ -152,8 +162,12 @@ private val AZUL = Color(0xFF1565C0)
 private val AMBAR = Color(0xFFF0A500)
 private val ICONO = 64.dp
 private val ETIQUETA = 24.dp
-private val DETALLE = 15.dp
+private val DETALLE = 22.dp   // 22 por petición del usuario (13-dic); antes 15
 private val BARRA = 15.dp
+/** La batería, más grande que el resto de la barra (pedido el 13-dic: 18 y luego 22). */
+private val BATERIA = 22.dp
+/** Su margen izquierdo: los 10,8 dp de la primera versión más 9 dp (13-dic). */
+private val BATERIA_MARGEN = 19.8.dp
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -161,10 +175,14 @@ fun CarruselBotones(estado: EstadoCarrusel, acciones: AccionesCarrusel?) {
     val pager = rememberPagerState(pageCount = { PAGINAS.size })
     // Al empezar o parar de grabar, a la primera página: «STOP» a mano.
     LaunchedEffect(estado.grabando) { pager.scrollToPage(0) }
+    // Se lee al tocar, no al componer: un toque con la página a medio pasar es un
+    // deslizamiento, no una pulsación.
+    val quieto = { carruselQuieto(pager.isScrollInProgress, pager.currentPageOffsetFraction) }
     Column(Modifier.fillMaxSize().background(FONDO).padding(4.dp)) {
         BarraSuperior(estado)
+        BarraAgente(estado)
         HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth().weight(1f)) { i ->
-            PaginaDelCarrusel(PAGINAS[i], estado, acciones)
+            PaginaDelCarrusel(PAGINAS[i], estado, acciones, quieto)
         }
         Puntos(PAGINAS.size, pager.currentPage)
     }
@@ -172,17 +190,42 @@ fun CarruselBotones(estado: EstadoCarrusel, acciones: AccionesCarrusel?) {
 
 @Composable
 private fun BarraSuperior(e: EstadoCarrusel) {
-    Row(Modifier.fillMaxWidth().height(20.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(26.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
             e.bateria?.let { "BAT $it%" }.orEmpty(),
             color = if ((e.bateria ?: 100) < BATERIA_BAJA) ROJO else GRIS,
-            fontSize = BARRA.asFixedSp(), fontWeight = FontWeight.Bold,
+            fontSize = BATERIA.asFixedSp(), fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = BATERIA_MARGEN),
         )
         Spacer(Modifier.weight(1f))
         if (e.grabando) Text("● ${e.elapsed.orEmpty()}", color = ROJO, fontSize = BARRA.asFixedSp(), fontWeight = FontWeight.Bold)
         else Text(if (e.telefono != null) "PHONE" else "", color = VERDE, fontSize = BARRA.asFixedSp(), fontWeight = FontWeight.Bold)
     }
 }
+
+/**
+ * Quién tiene la sesión, siempre a la vista (decisión del usuario, 13-dic): nombre,
+ * placa y hora, o «No session initialized». Así nadie graba sin darse cuenta a
+ * nombre del turno anterior.
+ */
+@Composable
+private fun BarraAgente(e: EstadoCarrusel) {
+    Text(
+        lineaAgente(e.agente, e.placa, e.hora),
+        color = if (e.agente != null) VERDE else AMBAR,
+        // 25 por decisión del usuario (13-dic), sabiendo que en la W1 ocupa dos líneas
+        // y quita sitio a las páginas; el alto lo da el texto.
+        fontSize = 25.dp.asFixedSp(), fontWeight = FontWeight.Bold, lineHeight = 26.dp.asFixedSp(),
+        maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+internal const val SIN_SESION = "No session initialized"
+
+internal fun lineaAgente(agente: String?, placa: String?, hora: String?): String =
+    if (agente == null) SIN_SESION
+    else listOfNotNull(agente, placa?.takeIf { it.isNotBlank() }, hora).joinToString(" · ")
 
 @Composable
 private fun Puntos(n: Int, actual: Int) {
@@ -195,9 +238,9 @@ private fun Puntos(n: Int, actual: Int) {
 }
 
 @Composable
-private fun PaginaDelCarrusel(p: Pagina, e: EstadoCarrusel, a: AccionesCarrusel?) {
+private fun PaginaDelCarrusel(p: Pagina, e: EstadoCarrusel, a: AccionesCarrusel?, quieto: () -> Boolean) {
     when (p) {
-        Pagina.GRABAR -> Tocable(a?.let { it::grabar }) {
+        Pagina.GRABAR -> Tocable(a?.let { it::grabar }, quieto) {
             Canvas(Modifier.size(ICONO)) {
                 if (e.grabando) drawRect(ROJO, topLeft = Offset(size.width * 0.2f, size.height * 0.2f), size = Size(size.width * 0.6f, size.height * 0.6f))
                 else drawCircle(ROJO, radius = size.minDimension * 0.4f)
@@ -205,36 +248,36 @@ private fun PaginaDelCarrusel(p: Pagina, e: EstadoCarrusel, a: AccionesCarrusel?
             Etiqueta(if (e.grabando) "STOP" else "REC", if (e.grabando) ROJO else Color.White)
             Detalle(e.mensaje ?: if (e.grabando) "Tap to stop" else "Tap to record")
         }
-        Pagina.SOS -> MantenerSos(e, a)
-        Pagina.PTT -> MantenerPtt(e, a)
-        Pagina.LINTERNA -> Tocable(a?.let { it::linterna }) {
+        Pagina.SOS -> MantenerSos(e, a, quieto)
+        Pagina.PTT -> MantenerPtt(e, a, quieto)
+        Pagina.LINTERNA -> Tocable(a?.let { it::linterna }, quieto) {
             Icono(R.drawable.ic_linterna, if (e.linterna) AMBAR else Color.White)
             Etiqueta("LIGHT ${textoOnOff(e.linterna)}")
             Detalle(e.mensaje ?: "Tap to switch")
         }
-        Pagina.IR -> Tocable(a?.let { it::ir }) {
+        Pagina.IR -> Tocable(a?.let { it::ir }, quieto) {
             Icono(R.drawable.ic_noche, if (e.ir == true) AMBAR else Color.White)
             Etiqueta("IR ${textoIr(e.ir)}")
             Detalle(e.mensaje ?: "Tap: auto → on → off")
         }
-        Pagina.BLUETOOTH -> Tocable(a?.let { it::bluetooth }) {
+        Pagina.BLUETOOTH -> Tocable(a?.let { it::bluetooth }, quieto) {
             Icono(R.drawable.ic_bluetooth, if (e.bluetooth) AZUL else GRIS)
             Etiqueta("BT ${textoOnOff(e.bluetooth)}")
             Detalle(e.mensaje ?: e.telefono ?: if (e.bluetooth) "No phone" else "Tap to switch on")
         }
         Pagina.WIFI -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Column(Modifier.fillMaxWidth().weight(1f).clickable(enabled = a != null) { a?.wifi() },
+            Column(Modifier.fillMaxWidth().weight(1f).tocar(a != null, quieto) { a?.wifi() },
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Icono(R.drawable.ic_wifi, if (e.wifi) VERDE else GRIS)
                 Etiqueta("WIFI ${textoOnOff(e.wifi)}")
             }
             // La franja de abajo cambia de red; el resto enciende o apaga.
             Box(Modifier.fillMaxWidth().height(34.dp).background(Color(0xFF2C3446), RoundedCornerShape(6.dp))
-                .clickable(enabled = a != null && e.wifi) { a?.siguienteRed() }, contentAlignment = Alignment.Center) {
+                .tocar(a != null && e.wifi, quieto) { a?.siguienteRed() }, contentAlignment = Alignment.Center) {
                 Detalle(e.mensaje ?: e.red?.let { "$it  ›" } ?: if (e.wifi) "No network  ›" else "Off")
             }
         }
-        Pagina.SESION -> Tocable(a?.let { it::sesion }) {
+        Pagina.SESION -> Tocable(a?.let { it::sesion }, quieto) {
             Icono(R.drawable.ic_persona, if (e.agente != null) VERDE else Color.White)
             Etiqueta(if (e.agente != null) "SIGNED IN" else "SIGN IN", if (e.agente != null) VERDE else Color.White)
             Detalle(e.agente ?: "Badge and PIN")
@@ -243,13 +286,31 @@ private fun PaginaDelCarrusel(p: Pagina, e: EstadoCarrusel, a: AccionesCarrusel?
 }
 
 @Composable
-private fun Tocable(onClick: (() -> Unit)?, contenido: @Composable () -> Unit) {
+private fun Tocable(onClick: (() -> Unit)?, quieto: () -> Boolean, contenido: @Composable () -> Unit) {
     Column(
-        Modifier.fillMaxSize().clickable(enabled = onClick != null) { onClick?.invoke() },
+        Modifier.fillMaxSize().tocar(onClick != null, quieto) { onClick?.invoke() },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) { contenido() }
 }
+
+/**
+ * Un toque que no se confunde con un deslizamiento. `clickable` daba por buena la
+ * pulsación que paraba la página a medio pasar; aquí solo vale con el carrusel
+ * quieto al tocar y al soltar. Si el dedo se desplaza, el pager se queda el gesto
+ * y onTap no llega.
+ */
+private fun Modifier.tocar(habilitado: Boolean, quieto: () -> Boolean, accion: () -> Unit): Modifier =
+    if (!habilitado) this else composed {
+        // Las lambdas cambian en cada refresco del carrusel (cada segundo): con ellas
+        // de clave, pointerInput se reiniciaría y cortaría el toque en curso.
+        val q by rememberUpdatedState(quieto)
+        val hacer by rememberUpdatedState(accion)
+        pointerInput(Unit) {
+            var quietoAlTocar = false
+            detectTapGestures(onPress = { quietoAlTocar = q() }, onTap = { if (quietoAlTocar && q()) hacer() })
+        }
+    }
 
 @Composable
 private fun Icono(@DrawableRes id: Int, color: Color) =
@@ -266,15 +327,18 @@ private fun Detalle(texto: String) =
 
 /** SOS: mantener [SOS_MANTENER_MS] con un anillo que se llena; soltar antes lo cancela. */
 @Composable
-private fun MantenerSos(e: EstadoCarrusel, a: AccionesCarrusel?) {
+private fun MantenerSos(e: EstadoCarrusel, a: AccionesCarrusel?, quieto: () -> Boolean) {
     val progreso = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     Column(
         Modifier.fillMaxSize().pointerInput(a) {
             if (a == null) return@pointerInput
             detectTapGestures(onPress = {
+                if (!quieto()) return@detectTapGestures
                 var job: Job? = null
                 job = scope.launch {
+                    // Esperar a ver si es un deslizamiento antes de empezar el anillo.
+                    delay(PULSACION_ARMADO_MS)
                     progreso.snapTo(0f)
                     progreso.animateTo(1f, tween(SOS_MANTENER_MS, easing = LinearEasing))
                     a.sos()
@@ -301,16 +365,28 @@ private fun MantenerSos(e: EstadoCarrusel, a: AccionesCarrusel?) {
 
 /** PTT: hablar mientras se mantiene, como el botón F2 de un walkie. */
 @Composable
-private fun MantenerPtt(e: EstadoCarrusel, a: AccionesCarrusel?) {
+private fun MantenerPtt(e: EstadoCarrusel, a: AccionesCarrusel?, quieto: () -> Boolean) {
+    val scope = rememberCoroutineScope()
     Column(
         Modifier.fillMaxSize()
             .background(if (e.ptt) Color(0xFF1B5E20) else Color.Transparent, RoundedCornerShape(8.dp))
             .pointerInput(a) {
                 if (a == null) return@pointerInput
                 detectTapGestures(onPress = {
-                    a.ptt(true)
+                    if (!quieto()) return@detectTapGestures
+                    // Antes abría el micro al primer contacto, y cada swipe que pasaba
+                    // por esta página emitía. Solo se habla si el dedo sigue quieto
+                    // pasado [PULSACION_ARMADO_MS]; si se desplaza antes, el pager se
+                    // queda el gesto, tryAwaitRelease vuelve y no se emite nada.
+                    var hablando = false
+                    val armar = scope.launch {
+                        delay(PULSACION_ARMADO_MS)
+                        hablando = true
+                        a.ptt(true)
+                    }
                     tryAwaitRelease()
-                    a.ptt(false)
+                    armar.cancel()
+                    if (hablando) a.ptt(false)
                 })
             },
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -321,6 +397,15 @@ private fun MantenerPtt(e: EstadoCarrusel, a: AccionesCarrusel?) {
         Detalle(e.mensaje ?: "Hold to talk")
     }
 }
+
+/**
+ * Lo que hay que mantener el dedo quieto en PTT o SOS antes de que cuente. Un swipe
+ * pasa el umbral de arrastre mucho antes; un walkie real también tarda en abrir.
+ */
+internal const val PULSACION_ARMADO_MS = 300L
+
+/** El carrusel no se está moviendo: la página está asentada y nadie la arrastra. */
+internal fun carruselQuieto(desplazando: Boolean, fraccion: Float) = !desplazando && abs(fraccion) < 0.01f
 
 /** Marca de tiempo para dormir la pantalla grabando tras [INACTIVIDAD_GRABANDO_MS] sin tocar. */
 internal const val INACTIVIDAD_GRABANDO_MS = 20_000L

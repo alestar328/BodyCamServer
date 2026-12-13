@@ -167,6 +167,8 @@ class LoginActivity : ComponentActivity() {
                     is SesionW1.Resultado.Ok -> {
                         // Lo pendiente sale ya con el token propio.
                         UploadService.resumePending(app)
+                        // Agora con la sesión propia: sin teléfono, el SOS no tendría vídeo (§2.8).
+                        AgoraDesdeNexus.pedir(app)
                         finish()
                     }
                     is SesionW1.Resultado.Error -> {

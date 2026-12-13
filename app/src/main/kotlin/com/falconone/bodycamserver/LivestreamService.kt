@@ -466,6 +466,12 @@ object LivestreamService {
         if (anilloPendiente) resumeServiceAfter = true
 
         sosPedido = true
+        // El aviso a Nexus no espera al vídeo: sin teléfono puede que la W1 no
+        // llegue a entrar en Agora (sin token ni claves), y la emergencia tiene que
+        // aparecer en el panel igual (13-dic). Es idempotente con el de abajo.
+        SosNotifier.inicio(context)
+        // Sin teléfono, el token y las claves de Agora los pide la propia W1 (§2.8).
+        AgoraDesdeNexus.pedir(context)
         if (enCanal) return ponerSosEnElAire(context)
         Log.w(TAG, "SOS pedido fuera del canal: sale en cuanto Agora vuelva a entrar")
         return true

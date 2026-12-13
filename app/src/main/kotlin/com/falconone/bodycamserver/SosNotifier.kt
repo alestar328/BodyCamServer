@@ -3,6 +3,7 @@ package com.falconone.bodycamserver
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import org.json.JSONObject
@@ -63,6 +64,11 @@ object SosNotifier {
             .put("device_id", androidId(context))
             .put("device_model", Build.MODEL)
             .put("started_at", ahoraIso())
+        // TOR 92: la posición de la propia unidad si es reciente. Sin teléfono es la
+        // única que hay. Sin fijo válido se omite (nunca 0,0).
+        posicionSos(PosicionGnss.ultimoFijo(), SystemClock.elapsedRealtimeNanos())?.let { p ->
+            p.keys().forEach { k -> cuerpo.put(k, p.get(k)) }
+        }
         hilo.execute { enviar("sos/start", cuerpo, REINTENTOS) }
         latido = hilo.scheduleWithFixedDelay(
             { enviar("sos/heartbeat", JSONObject().put("sos_id", id).put("at", ahoraIso()), 0) },
@@ -120,6 +126,23 @@ object SosNotifier {
             conexion.disconnect()
         }
     }
+
+    /**
+     * Campos de posición de `sos/start` (sos-and-proxy.md §2.2): latitude, longitude,
+     * position_source=bodycam y accuracy_m. Null sin fijo válido o con más de 10 min.
+     */
+    internal fun posicionSos(f: PosicionGnss.Fijo?, ahoraNanos: Long): JSONObject? {
+        if (f == null || !PosicionGnss.valido(f)) return null
+        val edadNanos = ahoraNanos - f.instanteNanos
+        if (edadNanos < 0 || edadNanos > EDAD_MAXIMA_POSICION_S * 1_000_000_000L) return null
+        return JSONObject()
+            .put("latitude", f.lat)
+            .put("longitude", f.lon)
+            .put("position_source", "bodycam")
+            .apply { f.precisionM?.takeIf { it >= 0f && !it.isNaN() }?.let { put("accuracy_m", it.toDouble()) } }
+    }
+
+    private const val EDAD_MAXIMA_POSICION_S = 600L
 
     // El mismo identificador que ya va en las subidas de la unidad.
     @SuppressLint("HardwareIds")

@@ -4,6 +4,7 @@ import android.util.Base64
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -121,5 +122,50 @@ class LoginW1SinTelefonoTest {
         assertEquals(TecladoLogin.Paso.PLACA, t.paso)
         repeat(5) { t.pulsar(TecladoLogin.BORRAR) }
         assertEquals(TecladoLogin.Accion.CERRAR, t.pulsar(TecladoLogin.BORRAR))
+    }
+
+    @Test fun `al cargar se cierra, salvo debug con adb (desarrollo con el PC)`() {
+        assertTrue(SesionW1.cerrarAlCargar(debug = false, adbActivo = false))
+        assertTrue(SesionW1.cerrarAlCargar(debug = false, adbActivo = true))
+        assertTrue(SesionW1.cerrarAlCargar(debug = true, adbActivo = false))
+        assertFalse(SesionW1.cerrarAlCargar(debug = true, adbActivo = true))
+    }
+
+    @Test fun `cierre al cargar - sesion cerrada y aviso para el siguiente`() {
+        entrar(mutableListOf(retoOk(), SesionW1.Http(200, okSesion())))
+        val pedidas = mutableListOf<Pair<String, String?>>()
+        SesionW1.salir(SesionW1.CERRADA_AL_CARGAR) { url, _, token -> pedidas += url to token; SesionW1.Http(200, null) }
+        assertNull(SesionW1.token())
+        assertEquals(SesionW1.CERRADA_AL_CARGAR, SesionW1.avisoCierre)
+        // Sin api_url (como en los tests) se cierra igual en local; con ella, el logout lleva el token cerrado.
+        pedidas.forEach { (url, token) -> assertTrue(url.endsWith("iam/session/logout")); assertEquals("JWT1", token) }
+    }
+
+    @Test fun `SOS sin telefono - posicion propia reciente, nunca 0,0 ni vieja`() {
+        val s = 1_000_000_000L
+        val p = SosNotifier.posicionSos(PosicionGnss.Fijo(14.676, 121.0437, 8.5f, 0L), 30 * s)!!
+        assertEquals(14.676, p.getDouble("latitude"), 1e-9)
+        assertEquals(121.0437, p.getDouble("longitude"), 1e-9)
+        assertEquals("bodycam", p.getString("position_source"))
+        assertEquals(8.5, p.getDouble("accuracy_m"), 1e-6)
+        assertFalse(SosNotifier.posicionSos(PosicionGnss.Fijo(14.676, 121.0437, null, 0L), 30 * s)!!.has("accuracy_m"))
+        assertNull(SosNotifier.posicionSos(PosicionGnss.Fijo(14.676, 121.0437, 8.5f, 0L), 601 * s))
+        assertNull(SosNotifier.posicionSos(PosicionGnss.Fijo(0.0, 0.0, 8.5f, 0L), s))
+        assertNull(SosNotifier.posicionSos(null, s))
+    }
+
+    @Test fun `Agora propia - token y claves en lineas relativas a la hora del servidor`() {
+        val ahora = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", java.util.Locale.US).parse("2026-12-13T10:00:00Z")!!.time
+        val hex = "a".repeat(64)
+        val j = JSONObject("""{"uid":42350,"token":"007eJx","expires_at":"2026-12-13T22:00:00Z",
+            "encryption":{"mode":"AES_256_GCM2",
+              "current":{"key_id":"2026-W50","key":"$hex","salt":"c2FsdA==","valid_from":"2026-12-08T00:00:00Z","valid_until":"2026-12-15T00:00:00Z"},
+              "next":{"key_id":"2026-W51","key":"$hex","salt":"c2FsdA==","valid_from":"2026-12-15T00:00:00Z","valid_until":"2026-12-22T00:00:00Z"}}}""")
+        val l = AgoraDesdeNexus.lineas(j, ahora)
+        assertEquals("AGTOKEN:007eJx:43200", l[0])
+        assertEquals("AGKEY:2026-W50:$hex:c2FsdA==:0:136800", l[1])
+        assertEquals("AGKEY:2026-W51:$hex:c2FsdA==:136800:741600", l[2])
+        // Sin certificado: token null = entrar sin token; sin encryption = en claro.
+        assertEquals(listOf("AGTOKEN::43200"), AgoraDesdeNexus.lineas(JSONObject("""{"token":null,"expires_at":"2026-12-13T22:00:00Z"}"""), ahora))
     }
 }

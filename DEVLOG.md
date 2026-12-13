@@ -2888,3 +2888,64 @@ Pedido del usuario: botones en pantalla para lo que hacen los físicos, con desl
   - Ya no consume ninguna tecla.
 - Pendiente (fase B): «Reiniciar la unidad» (borrar lo nuestro sin tocar identidad ni rol) y el borrado de fábrica por orden firmada de Nexus, con contrato a acordar. No hay función para borrar incidentes y la W1 no verifica aún firmas de Nexus.
 - Tests: CarruselBotonesTest (5) y toques en GiroPantallaTest. 218 en total, 0 fallos; assembleDebug OK. SIN INSTALAR ni probar.
+
+**Horas 12-dic (2):** 3 h de desarrollo, decididas por el usuario (carrusel, Bluetooth y wifi, F3/F4). Fila BC-44 enviada a Nexus. Commit 289edc1.
+
+## 2026-12-13 — El APK release salía sin firmar
+
+Causa: el `local.properties` de este PC no tenía las cuatro propiedades `RELEASE_*`. Sin ellas, `build.gradle.kts` omite a propósito la signingConfig y sale `app-release-unsigned.apk`. Se copiaron del móvil, con el mismo keystore (`~/.android/falconone-release.jks`). `assembleRelease` da ahora `app-release.apk`, firmado con CN=FalconOne (SHA-256 ddc59fd4…), verificado con apksigner. Ningún fichero del repo cambia, porque local.properties no va a git.
+
+## 2026-12-13 (2) — ¿Lista para entregar a producción? Todavía no
+
+El código no mezcla las identidades: el oficial se congela por incidente y la subida lleva su officer_user_id y su binding_id. Pero no se ha probado nada en release.
+
+Riesgos abiertos:
+- `EXIGIDO` sigue en false.
+- Si el oficial A no cierra la sesión de la W1, lo que grabe B sin entrar queda a nombre de A.
+- Sin teléfono, el SOS no llega a Nexus.
+- La W1 de pruebas lleva el debug: hace falta una segunda unidad.
+
+Lista de la prueba en `docs/prueba-entrega-entre-turnos.md`. Enviadas 6 preguntas a aeria-nexus-fd.
+
+Respuesta de Nexus:
+- Bloquean la entrega: el keystore de release, la migración 0046 en producción y el device owner sin probar.
+- El SOS sin teléfono ya existe en Nexus (`/api/sos/start`), pero la W1 no lo llama.
+- Para la sesión, Nexus propone cerrarla en carga o dock y por inactividad, y mostrar siempre al oficial.
+- Nexus ha enlazado nuestra lista en la §9 de prueba-de-turno.md.
+
+## 2026-12-13 (3) — Botones de pantalla demasiado sensibles (develop, sin instalar)
+
+El PTT abría el micro al primer contacto, así que cada swipe que pasaba por su página emitía. Ahora PTT y SOS esperan 300 ms con el dedo quieto (`PULSACION_ARMADO_MS`); si el dedo se desplaza antes, el pager se queda el gesto y no pasa nada.
+
+El resto de botones usa `Modifier.tocar` en vez de `clickable`: el toque solo vale si el carrusel está quieto al tocar y al soltar (`carruselQuieto`). Así no se activa un botón al parar la página a medio pasar. Se usa rememberUpdatedState para que el refresco de cada segundo no corte un toque en curso. 220 tests, 0 fallos.
+
+## 2026-12-13 (4) — SOS sin teléfono y cierre de sesión al cargar (develop, sin instalar)
+
+Decisiones del usuario:
+- el SOS directo a Nexus;
+- cerrar la sesión de la W1 al cargar o en el dock;
+- falconone-release.jks como keystore definitivo.
+
+**SOS sin teléfono.** `SosNotifier.inicio` ya usaba el token de la sesión de la W1 sin teléfono, pero solo avisaba al entrar en Agora. Ahora avisa en cuanto se pide el SOS y lleva la posición propia (latitude, longitude, position_source=bodycam y accuracy_m, con menos de 10 min). Sin teléfono, el vídeo depende del token de Agora; está preguntado a Nexus.
+
+**Cierre al cargar.** `cargaReceiver` (POWER_CONNECTED y DOCK_EVENT) llama a `SesionW1.alEnchufar`: logout y aviso «Signed out: bodycam on charge». En debug con adb activo no se cierra, para poder trabajar con el PC.
+
+223 tests, 0 fallos. La migración 0046 está confirmada en producción. Los oficiales A y B los crea Nexus cuando el usuario se lo confirme en su sesión.
+
+## 2026-12-13 (5) — Agora sin teléfono y el agente siempre en pantalla (develop, sin instalar)
+
+**Agora sin teléfono.** `AgoraDesdeNexus` llama a POST /api/agora/token con la sesión de placa y PIN, sin bwc_id (sos-and-proxy §2.8). Las horas se pasan a segundos relativos con la cabecera Date del servidor y se aplican como las líneas AGTOKEN y AGKEY del teléfono. Se pide al entrar y al lanzar un SOS. Con token null se entra sin token.
+
+**Agente en pantalla** (decisión del usuario dicha a Nexus): una línea fija bajo la barra del carrusel con nombre, placa y hora, o «No session initialized» en ámbar.
+
+Los SOS duplicados los junta el backend por bwc_id. 225 tests, 0 fallos.
+
+## 2026-12-13 (6) — Batería más grande en el carrusel (develop, sin instalar)
+
+«BAT nn%» pasa de 15 a 18 (+20 %) y se aparta del borde izquierdo 0,6 veces su tamaño de letra (~11 dp). La barra superior pasa de 20 a 24 dp de alto. 225 tests, 0 fallos.
+
+Ajuste: «BAT nn%» a 22, barra superior de 26 dp y margen izquierdo de 19,8 dp (10,8 + 9).
+
+Ajuste: la línea del agente («No session initialized» o nombre · placa · hora) pasa de 13 a 25, en hasta 2 líneas (decisión del usuario).
+
+Ajuste: las frases de los botones («Tap to record», etc.) pasan de 15 a 22.

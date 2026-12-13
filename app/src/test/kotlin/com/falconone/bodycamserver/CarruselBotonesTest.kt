@@ -41,4 +41,21 @@ class CarruselBotonesTest {
         assertFalse(hayQueDormir(grabando = true, despierta = true, ultimoToque = 0, ahora = 19_000))
         assertFalse(hayQueDormir(grabando = false, despierta = true, ultimoToque = 0, ahora = 60_000))
     }
+
+    @Test fun `un toque con la pagina moviendose no cuenta`() {
+        assertTrue(carruselQuieto(desplazando = false, fraccion = 0f))
+        assertFalse(carruselQuieto(desplazando = true, fraccion = 0f))
+        assertFalse(carruselQuieto(desplazando = false, fraccion = 0.3f))
+        assertFalse(carruselQuieto(desplazando = false, fraccion = -0.05f))
+    }
+
+    @Test fun `PTT y SOS esperan a que el dedo se quede quieto`() {
+        assertTrue(PULSACION_ARMADO_MS in 200L..500L)
+    }
+
+    @Test fun `linea del agente - nombre, placa y hora, o sin sesion`() {
+        assertEquals("Carlos Mendez · 36975 · 14:32", lineaAgente("Carlos Mendez", "36975", "14:32"))
+        assertEquals("Carlos Mendez · 14:32", lineaAgente("Carlos Mendez", "", "14:32"))
+        assertEquals("No session initialized", lineaAgente(null, null, "14:32"))
+    }
 }

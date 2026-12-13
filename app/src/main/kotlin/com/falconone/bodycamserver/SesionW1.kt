@@ -2,6 +2,7 @@ package com.falconone.bodycamserver
 
 import android.content.Context
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Base64
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -155,13 +156,44 @@ object SesionW1 {
 
     // ── Salir ─────────────────────────────────────────────────────────────────
 
-    /** «Sign out»: logout en Nexus (lo intenta; sin red, se cierra igual en local). Fuera del hilo principal. */
-    fun salir(post: (String, JSONObject, String?) -> Http? = ::postJson) {
+    /**
+     * «Sign out»: logout en Nexus (lo intenta; sin red, se cierra igual en local). Fuera del hilo principal.
+     * [aviso] es lo que verá el siguiente en la pantalla de login; null si salió el propio agente.
+     */
+    fun salir(aviso: String? = null, post: (String, JSONObject, String?) -> Http? = ::postJson) {
         val a = activa ?: return
-        cerrarLocal(null)
+        cerrarLocal(aviso)
         val api = UploadConfig.apiUrl()
         if (api.isNotBlank()) post(api + "iam/session/logout", JSONObject(), a.token)
-        Log.i(TAG, "sesión propia cerrada por el agente")
+        Log.i(TAG, "sesión propia cerrada${aviso?.let { ": $it" } ?: " por el agente"}")
+    }
+
+    // ── Cierre al cargar o al ponerla en el dock (decidido por el usuario el 13-dic) ──
+
+    /**
+     * Poner la W1 a cargar es el gesto de fin de turno: si el agente no pulsó
+     * «Sign out», lo que grabase el siguiente sin entrar quedaría a su nombre.
+     *
+     * Excepción de desarrollo: una build debug con la depuración USB activa no
+     * cierra, porque conectamos la W1 al PC con la sesión abierta para probar. En
+     * release adb queda cerrado por la política de propietario, así que allí cierra
+     * siempre.
+     */
+    internal fun cerrarAlCargar(debug: Boolean, adbActivo: Boolean): Boolean = !(debug && adbActivo)
+
+    const val CERRADA_AL_CARGAR = "Signed out: bodycam on charge"
+
+    /** La W1 se ha enchufado o puesto en el dock. Hace red: en el hilo que llama no. */
+    fun alEnchufar(context: Context) {
+        if (vigente() == null) return
+        val adb = runCatching {
+            Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
+        }.getOrDefault(false)
+        if (!cerrarAlCargar(BuildConfig.DEBUG, adb)) {
+            Log.i(TAG, "enchufada con sesión abierta: debug con adb, se conserva")
+            return
+        }
+        Thread { salir(CERRADA_AL_CARGAR) }.start()
     }
 
     /** Cierre sin red: caducidad, rechazo del backend u otro agente. */

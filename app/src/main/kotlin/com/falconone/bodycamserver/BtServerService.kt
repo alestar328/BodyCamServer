@@ -383,6 +383,22 @@ class BtServerService : Service() {
         }
     }
 
+    /**
+     * Enchufarla o ponerla en el dock cierra la sesión propia de la W1 (13-dic).
+     * El dock de la W1 carga por los mismos contactos, así que POWER_CONNECTED lo
+     * cubre; DOCK_EVENT por si algún dock se anuncia como tal. Se ignora el
+     * DOCK_EVENT sticky que llega al registrarse: no es un gesto de ahora.
+     */
+    private val cargaReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val enDock = intent?.action == Intent.ACTION_DOCK_EVENT
+            if (enDock && (isInitialStickyBroadcast ||
+                    intent?.getIntExtra(Intent.EXTRA_DOCK_STATE, Intent.EXTRA_DOCK_STATE_UNDOCKED) == Intent.EXTRA_DOCK_STATE_UNDOCKED)) return
+            Log.d(TAG, "${intent?.action}: cierre de la sesión propia si la hay")
+            SesionW1.alEnchufar(this@BtServerService)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         instancia = this
@@ -431,6 +447,10 @@ class BtServerService : Service() {
         // Anclas, renovación del certificado y retirada (credential-lifecycle.md).
         CicloDeVida.programar(this)
         registerReceiver(apagadoReceiver, ApagadoReceiver.filtro())
+        registerReceiver(cargaReceiver, IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_DOCK_EVENT)
+        })
         registerReceiver(sideKeyReceiver, IntentFilter("android.intent.action.SIDE_KEY_INTENT"))
         registerReceiver(smokeKeyReceiver, IntentFilter().apply { smokeKeyActions.forEach { addAction(it) } })
         // Al enchufar al PC se publica el índice que lee AeriaDescarga.exe (DescargaPc).
@@ -476,6 +496,7 @@ class BtServerService : Service() {
         FileServerService.stop()
         connectivityHandler.removeCallbacks(connectivityChecker)
         try { unregisterReceiver(apagadoReceiver) } catch (_: Exception) {}
+        try { unregisterReceiver(cargaReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(bateriaReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(sideKeyReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(smokeKeyReceiver) } catch (_: Exception) {}
