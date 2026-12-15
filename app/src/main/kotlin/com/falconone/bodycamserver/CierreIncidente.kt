@@ -79,7 +79,8 @@ object CierreIncidente {
     fun completar(
         id: String, armado: Long, disparo: Long, parada: Long, file: File?, conProxy: Boolean = IncidentProxy.EN_LA_UNIDAD,
     ) {
-        val sealed = file?.let { EvidenceCrypto.seal(it) }
+        // El claro es privado; el .fev va a la carpeta pública, la que ve el PC.
+        val sealed = file?.let { EvidenceCrypto.seal(it, EvidenceStore.cifradoDe(id, it)) }
         if (file != null && sealed == null) Log.e(TAG, "$id quedó SIN cifrar")
         // El proxy sale del original en claro, que la unidad conserva (EVD-007).
         // Va detrás del cifrado: el hash de custodia no espera a nada.
@@ -108,6 +109,9 @@ object CierreIncidente {
         if (!cerrado) {
             EvidenceStore.cierreFallido(id, problema ?: "no se pudo anotar el cierre")
             ProgresoSubida.cierreFallido(id)
+        } else {
+            // Si está en el dock, el PC tiene que verlo ya: no habrá otro flanco de USB.
+            DescargaPc.alCambiarEvidencia()
         }
     }
 
@@ -157,7 +161,7 @@ object CierreIncidente {
             Log.w(TAG, "$id: se reanuda el cierre (intento ${intentos + 1}, proxy=$conProxy)")
             ProgresoSubida.cerrando(id)
 
-            val file = File(EvidenceStore.incidentDir(id), video.nombre)
+            val file = EvidenceStore.claroDe(id, video.nombre)
             // El corte pudo llegar antes de encolar la transcripción.
             if (Transcriber.estado(id) == Transcriber.Estado.NONE && !Transcriber.necesitaElVideo(id)) {
                 Transcriber.enqueue(app, id, file)

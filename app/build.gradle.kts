@@ -23,8 +23,8 @@ android {
         applicationId = "com.falconone.bodycamserver"
         minSdk = 26
         targetSdk = 28
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
 
         // Version piloto sin identidad (2026-09-29): para el manager, que prueba en
         // otro pais sin ordenador y no puede dar de alta la unidad (el alta hoy

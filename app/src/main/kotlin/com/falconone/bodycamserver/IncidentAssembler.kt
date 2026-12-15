@@ -61,7 +61,7 @@ object IncidentAssembler {
         // Extensión .tmp mientras se construye: incidentSegments() y el servidor
         // HTTP solo miran .mp4, así que nadie puede listar ni subir un vídeo a
         // medio coser.
-        val work = File(EvidenceStore.incidentDir(incidentId), EstadoIncidente.TEMPORAL)
+        val work = File(EvidenceStore.claroDir(incidentId), EstadoIncidente.TEMPORAL)
         if (work.exists()) {
             // Puede ser la única copia de un cierre cortado: no se pisa.
             Log.e(TAG, "$incidentId: ya hay un ${work.name} — no se toca nada")
@@ -75,7 +75,7 @@ object IncidentAssembler {
             return null
         }
 
-        val final = File(EvidenceStore.incidentDir(incidentId), EvidenceStore.evidenceName(incidentId, startMillis))
+        val final = File(EvidenceStore.claroDir(incidentId), EvidenceStore.evidenceName(incidentId, startMillis))
         val publicador = PublicarUnido(comprobar = { f ->
             val leidas = contar(f)
             if (leidas != escritas) Log.e(TAG, "$incidentId: ${f.name} tiene $leidas y se escribieron $escritas")

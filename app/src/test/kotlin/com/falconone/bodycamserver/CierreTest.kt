@@ -49,7 +49,8 @@ class CierreTest {
 
     /** Un fichero donde iría la carpeta del incidente: no se le puede mover nada. */
     private fun impedirMover(incidente: String) {
-        File(EvidenceStore.incidentsDir, incidente).writeText("no es una carpeta")
+        // El segmento va al claro privado (16-dic): ahí es donde se bloquea.
+        EvidenceStore.claroSinCrear(incidente).apply { parentFile?.mkdirs() }.writeText("no es una carpeta")
     }
 
     @Test fun `un segmento que no se puede mover sobrevive al vaciado y al recorte`() {

@@ -15,10 +15,17 @@ private const val TAG = "FalconStore"
 /**
  * Dueño del layout en disco de la evidencia capturada.
  *
- *     FalconOne/buffer/            anillo pre-evento (SEG_<epoch>.mp4), se borra solo
- *     FalconOne/incidents/<id>/    evidencia promovida (<placa>_<fecha>_<hora>.mp4),
- *                                  su .fev y manifest.json.fev
- *     filesDir/incidents/<id>/     privado: manifest.json, officer.json, upload.json
+ *     filesDir/claro/buffer/           anillo pre-evento (SEG_<epoch>.mp4), se borra solo
+ *     filesDir/claro/incidents/<id>/   el vídeo EN CLARO (<placa>_<fecha>_<hora>.mp4)
+ *     FalconOne/incidents/<id>/        lo cifrado: el .fev, manifest.json.fev, proxy/
+ *     filesDir/incidents/<id>/         privado: manifest.json, officer.json, upload.json
+ *
+ * Nada en claro en /sdcard (decisión del usuario, 16-dic-2026): desde que el USB
+ * abre MTP para la Raspberry, cualquier PC veía ahí el vídeo sin cifrar hasta el
+ * recibo (EVD-007). En la W1 el almacenamiento es emulado sobre /data, el mismo
+ * sistema de ficheros: no ocupa más, y anillo → incidente sigue siendo un rename.
+ * Lo que dejaron en /sdcard las versiones anteriores se sigue leyendo y lo muda
+ * [MudanzaClaro].
  *     FalconOne/photos/            fotos desde el 2026-10-25 (ver PhotoEvidence)
  *     FalconOne/VID_*.mp4          grabaciones del modelo anterior, intactas
  *     FalconOne/IMG_*.jpg          fotos del modelo anterior, intactas
@@ -72,14 +79,40 @@ object EvidenceStore {
     private val root: File
         get() = File(Environment.getExternalStorageDirectory(), "FalconOne")
 
+    /** Raíz de todo lo que está en claro: privada de la app, fuera del alcance de MTP. */
+    val claroRoot: File
+        get() = File(FalconApp.context.filesDir, "claro")
+
     val bufferDir: File
-        get() = File(root, "buffer").also {
-            it.mkdirs()
-            // .nomedia: el anillo es mecánica interna, no contenido del usuario.
-            // Sin esto la galería indexaba los SEG_*.mp4 y parecían grabaciones.
-            val nomedia = File(it, ".nomedia")
-            if (!nomedia.exists()) runCatching { nomedia.createNewFile() }
-        }
+        get() = File(claroRoot, "buffer").also { it.mkdirs() }
+
+    /** Donde las versiones anteriores dejaban el anillo (lo vacía [MudanzaClaro]). */
+    val bufferViejo: File
+        get() = File(root, "buffer")
+
+    private val claroIncidentes: File
+        get() = File(claroRoot, "incidents")
+
+    /** Carpeta del claro del incidente, creada. */
+    fun claroDir(incidentId: String): File {
+        // La pública también: es la que lista [incidentIds] y donde va el manifest
+        // cifrado. Antes la creaba la adopción del primer segmento.
+        incidentDir(incidentId)
+        return File(claroIncidentes, incidentId).also { it.mkdirs() }
+    }
+
+    fun claroSinCrear(incidentId: String): File = File(claroIncidentes, incidentId)
+
+    /** Un fichero en claro del incidente: donde esté (privado o, si es antiguo, público). */
+    fun claroDe(incidentId: String, nombre: String): File {
+        val privado = File(claroSinCrear(incidentId), nombre)
+        if (privado.exists()) return privado
+        return File(File(incidentsDir, incidentId), nombre).takeIf { it.exists() } ?: privado
+    }
+
+    /** Dónde se escribe el .fev de un claro del incidente: en la carpeta pública. */
+    fun cifradoDe(incidentId: String, plain: File): File =
+        File(incidentDir(incidentId), plain.name + EvidenceCrypto.EXTENSION)
     val incidentsDir: File
         get() = File(root, "incidents").also {
             it.mkdirs()
@@ -101,6 +134,9 @@ object EvidenceStore {
 
     /** Los del anillo. Los retenidos están en la misma carpeta, pero no son del anillo. */
     fun bufferSegments(): List<File> = segmentsIn(bufferDir).filterNot { retenidos.contiene(it.name) }
+
+    /** Un segmento que la adopción no pudo mover y que el anillo no debe borrar. */
+    fun esRetenido(nombre: String): Boolean = retenidos.contiene(nombre)
 
     private val retenidos = SegmentosRetenidos { File(FalconApp.context.filesDir, "segmentos_retenidos") }
 
@@ -325,7 +361,7 @@ object EvidenceStore {
 
     /** Lo que se sabe del incidente. Solo lee: no crea, muda ni cifra nada. */
     fun hechosDe(incidentId: String): EstadoIncidente.Hechos =
-        EstadoIncidente.leer(File(incidentsDir, incidentId), privadaSinCrear(incidentId))
+        EstadoIncidente.leer(File(incidentsDir, incidentId), privadaSinCrear(incidentId), claroSinCrear(incidentId))
 
     /** Por qué [salida] tiene que esperar, o null si puede salir. */
     fun retencion(
@@ -394,7 +430,7 @@ object EvidenceStore {
         runCatching { Officer.fromJson(JSONObject(migrar(incidentId, OFFICER_NAME).readText())) }
             .getOrDefault(SinAgente)
 
-    private const val PROXY_DIR = "proxy"
+    const val PROXY_DIR = "proxy"
 
     /** Incidentes más recientes primero. */
     fun incidentIds(): List<String> =
@@ -403,10 +439,14 @@ object EvidenceStore {
 
     /** Todo .mp4 del incidente, en orden cronológico. Acepta tanto los nombres
      *  nuevos (placa_fecha_hora) como los SEG_ de incidentes antiguos. */
-    fun incidentSegments(incidentId: String): List<File> =
-        File(incidentsDir, incidentId)
-            .listFiles { f -> f.isFile && f.name.endsWith(SEGMENT_SUFFIX) }
-            ?.sortedBy { it.name } ?: emptyList()
+    fun incidentSegments(incidentId: String): List<File> {
+        fun mp4(dir: File) = dir.listFiles { f -> f.isFile && f.name.endsWith(SEGMENT_SUFFIX) }.orEmpty()
+        // El privado manda; el público solo tiene lo que [MudanzaClaro] aún no ha movido.
+        val privados = mp4(claroSinCrear(incidentId))
+        val nombres = privados.map { it.name }.toSet()
+        return (privados.toList() + mp4(File(incidentsDir, incidentId)).filter { it.name !in nombres })
+            .sortedBy { it.name }
+    }
 
     /**
      * Mueve al incidente los segmentos sellados que cubren la ventana de pre-roll
@@ -469,13 +509,13 @@ object EvidenceStore {
             return null
         }
         val start = startMillisOf(segment)
-        var dest = File(incidentDir(incidentId), evidenceName(incidentId, start))
+        var dest = File(claroDir(incidentId), evidenceName(incidentId, start))
         if (dest.exists()) {
             // Dos segmentos arrancando en el mismo segundo: imposible con segmentos
             // de ~15 s, pero un nombre pisado destruiría evidencia. Se desambigua
             // con los milisegundos y listo.
             dest = File(
-                incidentDir(incidentId),
+                claroDir(incidentId),
                 dest.name.removeSuffix(SEGMENT_SUFFIX) +
                     "_%03d%s".format(start % 1000, SEGMENT_SUFFIX)
             )

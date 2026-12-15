@@ -45,7 +45,10 @@ object IncidentProxy {
      */
     fun make(incidentId: String, original: File, proxyOf: String): Result? {
         val dir = EvidenceStore.proxyDir(incidentId).also { it.mkdirs() }
-        val plain = File(dir, original.name.removeSuffix(".mp4") + "_proxy.mp4")
+        // El proxy en claro se hace en privado (en una subcarpeta: no es un vídeo del
+        // incidente) y solo su .fev va a la carpeta pública.
+        val plain = File(File(EvidenceStore.claroDir(incidentId), EvidenceStore.PROXY_DIR).also { it.mkdirs() },
+            original.name.removeSuffix(".mp4") + "_proxy.mp4")
         plain.delete()
 
         val started = System.currentTimeMillis()
@@ -56,7 +59,7 @@ object IncidentProxy {
             false
         }
         val size = if (made) videoSizeOf(plain) else null
-        val sealed = if (made) EvidenceCrypto.seal(plain) else null
+        val sealed = if (made) EvidenceCrypto.seal(plain, File(dir, plain.name + EvidenceCrypto.EXTENSION)) else null
         plain.delete()
 
         if (size == null || sealed == null) {

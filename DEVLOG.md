@@ -2949,3 +2949,100 @@ Ajuste: «BAT nn%» a 22, barra superior de 26 dp y margen izquierdo de 19,8 dp 
 Ajuste: la línea del agente («No session initialized» o nombre · placa · hora) pasa de 13 a 25, en hasta 2 líneas (decisión del usuario).
 
 Ajuste: las frases de los botones («Tap to record», etc.) pasan de 15 a 22.
+
+## 2026-12-15 — ¿Es final el release firmado? Todavía no: el aprovisionamiento no servía con release
+
+El `app-release.apk` del 13-dic (23:12) lleva todo `3aec0bd`. Está firmado con FalconOne (ddc59fd4…), no es depurable y es versionCode 5 / 1.4.
+
+Fallos encontrados al revisarlo:
+1. **Faltaba la dirección de Nexus.** Ni el APK ni ningún script ponían `upload.conf`. Una unidad en release no subía, no entraba con placa y PIN, no avisaba del SOS y no recibía actualizaciones, y sin adb ya no había forma de arreglarlo. Arreglado: `aprovisionar.sh` escribe `upload.conf` (BASE_URL y API_URL de producción, sin token) y comprueba que ha quedado antes de abrir la app. URLs pendientes de confirmar con Nexus.
+2. **El alta no funciona con release.** `alta-bodycam-iam.sh` necesita run-as (solo en debug). El script se niega a ALTA=1 con release: el alta va por el teléfono. Con release, el BWC del CSV sale como «(sin alta o release)».
+
+Pendiente para llamarlo final: subir la versión (por ejemplo 1.5 / code 6), probar la entrega entre turnos en una W1 nueva y hacer la copia de seguridad del keystore.
+
+Nexus confirma las URLs de producción. Choque: la Raspberry de descarga usa adb y el release lo cierra. Opciones enviadas a Nexus (MTP + descarga_pc.json recomendada, adb en release o descarga por red). Decide el usuario.
+
+## 2026-12-15 (2) — aprovisionar.sh para la Raspberry (decisión del usuario)
+
+La Pi prepara las W1 nuevas por adb y luego copia por MTP. El script ahora:
+- acepta `RUTA.apk [SERIE ...]`;
+- comprueba la firma del APK con apksigner antes de tocar nada (falconone-release; FIRMA=no para debug);
+- comprueba que la unidad responde por adb y, si se da MODELOS, su modelo;
+- devuelve códigos de salida por motivo (0 preparada; 2 uso; 3 sin adb; 4 firma; 5 modelo; 10-16 por paso);
+- escribe el CSV en REGISTRO.
+Probado en este PC sin unidad: firma buena y mala, sin APK, sin apksigner y serie inexistente.
+
+Nexus: la Pi ya ejecuta aprovisionar.sh (MODELOS=DSJ-ZXAN9A1) y la copia por MTP está probada con BWC-7D6F (27 .fev, 717 MB en 40 s, sha verificados). Falta el aprovisionamiento completo con una W1 nueva y el release.
+
+## 2026-12-16 — APK release para la primera prueba de aprovisionar.sh
+
+Nexus avisa de que el usuario ha restablecido de fábrica la W1 de pruebas (antes BWC-7D6F). Se pierden sus claves y la ficha queda huérfana en Nexus. También se perdió INC_000061, y el usuario lo sabía. La W1 está conectada a la Raspberry para la primera prueba completa de aprovisionar.sh, y Nexus pide un release reciente.
+- `assembleRelease`: Gradle lo da por actualizado. El APK de las 23:12 del 13-dic es posterior al último cambio de código (23:04) y al commit 3aec0bd, y lleva todo lo de develop.
+- Firma: ddc59fd4… (falconone-release). SHA-256 del APK: 4c2982eb…c4ed4c3. Versión 1.4 / 5.
+- Contenido comprobado en el dex: «No session initialized», cierre al cargar, agora/token y retardo del PTT.
+- Ruta enviada a Nexus. Queda pendiente saber si el teléfono de pruebas lleva el release para el alta: pasar de debug a release obliga a desinstalar.
+- Propuesto al usuario (sin decidir): un botón de formateo en la W1 solo con sesión de superadmin, con el permiso dado por Nexus, solo con conexión, registrado en Nexus y bloqueado si hay evidencia sin subir.
+
+**Resultado (Nexus, 16-dic 02:17, hora de Manila):** primer aprovisionamiento real correcto desde la Pi, en la W1 30393016471440 de fábrica con el release 1.4/5:
+- se instala; queda como device owner; Contactos se reinstala; la app arranca;
+- adb lo cierra la app (pasa de 1782:4002 a 4001); código de salida 0.
+- MTP con release y quiosco: funciona; la Pi ve FalconOne/ sin tocar la notificación USB.
+
+Comprobado en el código: un teléfono debug puede hacer el alta de una W1 release. La W1 no mira la firma del teléfono, y el teléfono solo exige HTTPS en release.
+
+Falta:
+- el alta por el teléfono;
+- una grabación para probar la copia MTP de punta a punta.
+
+## 2026-12-16 (2) — La Pi no copia nada: el índice no se regeneró, y el reloj de la W1 marca 2024
+
+Nexus informa: descarga_pc.json tiene 89 bytes y `ficheros: []`, con generado_ms del 2024-01-01 a las 00:51. Hay un INC_000001 grabado a las 05:41 (NOAGENT, con .fev, manifest.json.fev y el .mp4 en claro).
+
+**Causa:** DescargaPc publica el índice solo en el paso de desconectado a conectado de USB_STATE (y con el sticky al arrancar el servicio). La W1 sigue en el cable de la Pi desde el arranque, así que no ha habido otro flanco. Para la prueba: desenchufar y volver a enchufar.
+
+**Reloj:** tras el reset de fábrica no hay wifi ni NITZ. La orden de hora por intent está bloqueada en release, así que el reloj sigue en 2024 y la evidencia sale con fechas falsas.
+
+**Riesgo:** con MTP abierto, el .mp4 en claro (EVD-007) se puede copiar desde cualquier PC hasta que llegue el recibo.
+
+Propuestas al usuario, sin programar:
+- publicar el índice también al cerrar cada incidente y al borrar el claro;
+- dar la hora a la W1 desde el GNSS, desde el teléfono al emparejar o desde un fichero de la Pi, y marcar como «hora no fiable» lo grabado con el reloj antes de la fecha de compilación;
+- decidir qué hacer con el claro visible por MTP.
+
+## 2026-12-16 (3) — Índice al cerrar y hora por GPS (decisión del usuario; develop, sin instalar)
+
+Decisiones del usuario: 1) que el índice se actualice; 2) la hora, del GPS de la cámara; 3) pregunta por el coste de cifrar (respondida, sin decidir nada).
+- **Índice:** `DescargaPc.alCambiarEvidencia()` lo rehace al cerrarse un incidente (`CierreIncidente.completar`) y al cifrarse una foto (`PhotoEvidence.ensureSealed`), además de al enchufar. `FalconApp.contextoSiHay()` es nuevo.
+- **Hora (`HoraGnss.kt`, nuevo):**
+  - al arrancar el servicio y con `ACTION_POWER_DISCONNECTED`, enciende el GNSS (uso `hora`) hasta 15 min;
+  - con un fijo EN VIVO (la última conocida no vale), de menos de 30 s, con hora ≥ 2026-12-01 y una desviación de más de 2 min, llama a `DeviceOwner.ajustarHora(..., volverAAutomatica = true)`, que vuelve a encender AUTO_TIME y setAutoTimeRequired;
+  - nunca durante RECORDING: espera al siguiente fijo;
+  - también mira los fijos de los otros usos (teléfono, grabación).
+- `PosicionGnss`: `anotar(l, enVivo)` separa los fijos en vivo de la última conocida.
+- Tests: `HoraGnssTest` (6), que encontró un fallo de redondeo (un fijo 1 ns en el futuro pasaba). 231 tests, 0 fallos.
+- Release nuevo: firma ddc59fd4…, SHA-256 c51b0080…, todavía 1.4/5. Propuesto 1.5/6 antes de distribuirlo.
+- Sin probar en la W1. No está verificado que el `Location.time` de la W1 venga del GNSS.
+- Caso límite conocido: si el reloj iba ADELANTADO y se corrige hacia atrás, el anillo de pre-roll (ordenado por nombre) puede quedar desordenado hasta que el reloj alcance los nombres viejos. El tope por número evita que crezca.
+
+## 2026-12-16 (4) — Nada en claro en /sdcard y versión 1.5 (6) (decisión del usuario; develop, sin instalar)
+
+El usuario eligió la opción a: el claro, a privado. También pidió subir la versión.
+- `EvidenceStore`:
+  - `claroRoot = filesDir/claro`;
+  - `bufferDir` pasa a `claro/buffer`;
+  - nuevos: `claroDir(id)` (crea también la carpeta pública), `claroSinCrear`, `claroDe` y `cifradoDe(id, plain)`, que pone el .fev en la carpeta pública;
+  - `incidentSegments` lee el privado y, si queda algo viejo, el público.
+- `adoptIntoIncident`, `IncidentAssembler` (tmp y final) y el proxy en claro, a privado. El cifrado de `CierreIncidente`, `UploadService` y `IncidentProxy` escribe el .fev en la carpeta pública.
+- `EstadoIncidente.leer(publica, privada, claro)`: vídeos, temporal y piezas de las dos carpetas.
+- `PhotoEvidence`: el JPG va a `claro/photos`; el .fev, a `FalconOne/photos`; `plainOf` mira las dos.
+- `MudanzaClaro.kt` (nuevo), en un hilo al arrancar BtServerService:
+  - vacía el anillo viejo (mueve los retenidos);
+  - muda .mp4, `assembling.tmp` y `segmentos/` de cada incidente, con la reserva de cierre y solo si hay algo que mover;
+  - muda las fotos y borra los proxys en claro;
+  - copia a `.mudanza`, comprueba el tamaño, renombra y después borra el original.
+- `FileServerService` (solo debug) busca también en privado.
+- Sigue expuesto: el VID_/IMG_ de la raíz, del modelo anterior; en las unidades nuevas no existe.
+- Supuesto sin verificar: en la W1, /sdcard es emulado sobre /data, así que no ocupa más y el rename anillo → incidente sigue sin copiar bytes.
+- versionCode 6, versionName 1.5. Release con SHA-256 8a9c5042…, firma ddc59fd4….
+- Tests: `ClaroPrivadoTest` (6, nuevos); `CierreTest` bloquea ahora la carpeta privada. 237 tests, 0 fallos.
+- Sin probar en la W1. Avisado a Nexus: por MTP ya no se ven buffer/ ni los .mp4, y queda una fila nueva para la release-checklist.

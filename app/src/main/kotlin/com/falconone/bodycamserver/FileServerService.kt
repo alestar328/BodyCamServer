@@ -148,11 +148,13 @@ class FileServerService : NanoHTTPD(FILE_SERVER_PORT) {
     private fun resolve(filename: String): File? {
         val candidates = mutableListOf(File(recordingsDir, filename))
         EvidenceStore.incidentIds().forEach {
+            candidates += File(EvidenceStore.claroSinCrear(it), filename)
             candidates += File(EvidenceStore.incidentDir(it), filename)
         }
-        val rootPath = recordingsDir.canonicalPath
+        // Solo depuración (en release no se sirve nada de esto). El claro vive en privado.
+        val raices = listOf(recordingsDir.canonicalPath, EvidenceStore.claroRoot.canonicalPath)
         return candidates.firstOrNull { f ->
-            f.isFile && f.canonicalPath.startsWith(rootPath) &&
+            f.isFile && raices.any { f.canonicalPath.startsWith(it) } &&
                 !f.canonicalPath.startsWith(EvidenceStore.bufferDir.canonicalPath)
         }
     }
@@ -165,7 +167,7 @@ class FileServerService : NanoHTTPD(FILE_SERVER_PORT) {
         put("created_at", isoDate(f.lastModified()))
         put("url", "/recordings/${f.name}")
         // El teléfono ignora estas claves; están para poder reagrupar segmentos.
-        f.parentFile?.takeIf { it.parentFile == EvidenceStore.incidentsDir }?.let {
+        f.parentFile?.takeIf { it.parentFile == EvidenceStore.incidentsDir || it.parentFile == File(EvidenceStore.claroRoot, "incidents") }?.let {
             put("incident_id", it.name)
         }
     }

@@ -373,7 +373,7 @@ object DeviceOwner {
      * Sin verificar todavía en la unidad: hay firmwares que reponen su propia hora
      * al reiniciar. Se comprueba con `tools/kiosco.sh hora` y un reinicio después.
      */
-    fun ajustarHora(context: Context, epocaMs: Long): Boolean {
+    fun ajustarHora(context: Context, epocaMs: Long, volverAAutomatica: Boolean = false): Boolean {
         if (!esPropietario(context) || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
         val dpm = dpm(context)
         val admin = admin(context)
@@ -382,10 +382,18 @@ object DeviceOwner {
         @Suppress("DEPRECATION")
         runCatching { dpm.setAutoTimeRequired(admin, false) }
         runCatching { dpm.setGlobalSetting(admin, Settings.Global.AUTO_TIME, "0") }
-        return runCatching { dpm.setTime(admin, epocaMs) }
+        val ok = runCatching { dpm.setTime(admin, epocaMs) }
             .onSuccess { Log.i(TAG, "Hora ajustada a $epocaMs: $it") }
             .onFailure { Log.e(TAG, "No se pudo ajustar la hora", it) }
             .getOrDefault(false)
+        if (volverAAutomatica) {
+            // HoraGnss: la hora del satélite tapa la falta de red, no sustituye a NTP.
+            // Sin red NTP no la toca; con red, la afina.
+            runCatching { dpm.setGlobalSetting(admin, Settings.Global.AUTO_TIME, "1") }
+            @Suppress("DEPRECATION")
+            runCatching { dpm.setAutoTimeRequired(admin, true) }
+        }
+        return ok
     }
 
     /**

@@ -167,7 +167,11 @@ object EstadoIncidente {
     // ── Disco ────────────────────────────────────────────────────────────────
 
     /** [publica] es la carpeta de la sdcard y [privada], la de filesDir. */
-    fun leer(publica: File, privada: File): Hechos {
+    /** [claro]: la carpeta privada del vídeo sin cifrar; [publica] puede tener aún el de versiones viejas. */
+    fun leer(publica: File, privada: File, claro: File = publica): Hechos {
+        fun mp4(dir: File) = dir.listFiles { f -> f.isFile && f.name.endsWith(".mp4") }.orEmpty()
+        val videos = (mp4(claro).toList() + mp4(publica)).distinctBy { it.name }
+
         val manifest = leerManifest(
             // Como EvidenceStore.manifestOf, pero sin mudar ni recifrar nada.
             File(privada, MANIFEST).takeIf { it.isFile } ?: File(publica, MANIFEST)
@@ -178,13 +182,12 @@ object EstadoIncidente {
                 JSONObject(File(privada, OFICIAL).readText()).has(CONTROL)
             }.getOrDefault(false),
             manifest = manifest,
-            videos = publica.listFiles { f -> f.isFile && f.name.endsWith(".mp4") }
-                ?.sortedBy { it.name }?.map { Fichero(it.name, it.length()) } ?: emptyList(),
+            videos = videos.sortedBy { it.name }.map { Fichero(it.name, it.length()) },
             cifradoEnDisco = manifest?.cifrado?.nombre?.takeIf { '/' !in it && '\\' !in it }
                 ?.let { File(publica, it) }?.takeIf { it.isFile }
                 ?.let { Fichero(it.name, it.length()) },
-            hayTemporal = File(publica, TEMPORAL).exists(),
-            hayPiezas = !File(publica, PIEZAS).list().isNullOrEmpty(),
+            hayTemporal = File(publica, TEMPORAL).exists() || File(claro, TEMPORAL).exists(),
+            hayPiezas = !File(publica, PIEZAS).list().isNullOrEmpty() || !File(claro, PIEZAS).list().isNullOrEmpty(),
         )
     }
 

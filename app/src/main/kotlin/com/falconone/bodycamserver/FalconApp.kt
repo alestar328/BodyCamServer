@@ -20,5 +20,8 @@ class FalconApp : Application() {
     companion object {
         lateinit var context: Context
             private set
+
+        /** El contexto, o null si la aplicación no ha arrancado (tests sin Robolectric). */
+        fun contextoSiHay(): Context? = if (::context.isInitialized) context else null
     }
 }

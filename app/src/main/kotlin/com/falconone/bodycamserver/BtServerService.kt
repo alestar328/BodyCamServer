@@ -391,6 +391,11 @@ class BtServerService : Service() {
      */
     private val cargaReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_POWER_DISCONNECTED) {
+                // Sale del cargador o del dock: suele ir a la calle, donde hay cielo.
+                HoraGnss.buscar(this@BtServerService)
+                return
+            }
             val enDock = intent?.action == Intent.ACTION_DOCK_EVENT
             if (enDock && (isInitialStickyBroadcast ||
                     intent?.getIntExtra(Intent.EXTRA_DOCK_STATE, Intent.EXTRA_DOCK_STATE_UNDOCKED) == Intent.EXTRA_DOCK_STATE_UNDOCKED)) return
@@ -449,8 +454,11 @@ class BtServerService : Service() {
         registerReceiver(apagadoReceiver, ApagadoReceiver.filtro())
         registerReceiver(cargaReceiver, IntentFilter().apply {
             addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
             addAction(Intent.ACTION_DOCK_EVENT)
         })
+        // Una unidad recién restablecida arranca en 2024: la hora, del GNSS (HoraGnss).
+        HoraGnss.buscar(this)
         registerReceiver(sideKeyReceiver, IntentFilter("android.intent.action.SIDE_KEY_INTENT"))
         registerReceiver(smokeKeyReceiver, IntentFilter().apply { smokeKeyActions.forEach { addAction(it) } })
         // Al enchufar al PC se publica el índice que lee AeriaDescarga.exe (DescargaPc).
@@ -460,6 +468,8 @@ class BtServerService : Service() {
         // La unidad escucha el canal todo el tiempo, para que el PTT de los teléfonos
         // suene por su altavoz. En el executor: crear el RtcEngine tarda.
         executor.execute { LivestreamService.escuchar(applicationContext) }
+        // Lo que versiones anteriores dejaron en claro en /sdcard, a privado (16-dic).
+        Thread({ MudanzaClaro.mudar() }, "mudanza-claro").start()
         // Medicion de bateria de la escucha (2026-09-14). Se registra en el contexto de
         // la aplicacion para que sobreviva a un reinicio del servicio.
         if (BuildConfig.DEBUG) {

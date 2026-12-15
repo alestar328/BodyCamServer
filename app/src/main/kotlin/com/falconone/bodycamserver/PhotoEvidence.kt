@@ -40,6 +40,10 @@ object PhotoEvidence {
     private val privateDir: File
         get() = File(FalconApp.context.filesDir, DIR).also { it.mkdirs() }
 
+    /** El JPG en claro: privado, fuera del alcance de MTP (16-dic-2026). En [dir], solo el .fev. */
+    val claroDir: File
+        get() = File(EvidenceStore.claroRoot, DIR).also { it.mkdirs() }
+
     /**
      * Guarda [data], lo cifra y anota los metadatos. Devuelve el id de la foto, o
      * null si ni siquiera se pudo escribir. Si el cifrado falla la foto se queda
@@ -52,7 +56,7 @@ object PhotoEvidence {
         // Dos fotos en el mismo segundo: se desambigua con los milisegundos.
         if (File(privateDir, "IMG_$stamp$META_SUFFIX").exists()) stamp += "_%03d".format(now % 1000)
         val id = "IMG_$stamp"
-        val plain = File(dir, "${oficial.badge}_$stamp.jpg")
+        val plain = File(claroDir, "${oficial.badge}_$stamp.jpg")
         return try {
             plain.writeBytes(data)
             val meta = JSONObject().apply {
@@ -86,7 +90,7 @@ object PhotoEvidence {
             Log.e(TAG, "$id: ni .fev ni claro — no hay foto que subir")
             return null
         }
-        val sealed = EvidenceCrypto.seal(plain) ?: run {
+        val sealed = EvidenceCrypto.seal(plain, File(dir, plain.name + EvidenceCrypto.EXTENSION)) ?: run {
             Log.e(TAG, "$id: no se pudo cifrar — se reintentará antes de subirla")
             return null
         }
@@ -98,6 +102,7 @@ object PhotoEvidence {
             put("recipients", JSONArray(sealed.recipients))
         })
         writeMeta(id, meta)
+        DescargaPc.alCambiarEvidencia()
         return Sealed(sealed.file, sealed.cipherSha256, sealed.plainSha256)
     }
 
@@ -113,7 +118,7 @@ object PhotoEvidence {
 
     fun plainOf(id: String): File? =
         meta(id)?.optString("filename")?.takeIf { it.isNotBlank() }
-            ?.let { File(dir, it) }?.takeIf { it.isFile }
+            ?.let { n -> File(claroDir, n).takeIf { it.isFile } ?: File(dir, n) }?.takeIf { it.isFile }
 
     fun isDelivered(id: String): Boolean = meta(id)?.optBoolean("delivered") ?: false
 

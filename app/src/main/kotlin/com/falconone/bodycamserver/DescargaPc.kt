@@ -30,7 +30,10 @@ private const val TAG = "FalconDescargaPc"
  * De los incidentes, solo los cerrados ([EstadoIncidente.publicable]). Eso lo garantiza
  * el formato 2: el programa del PC no acepta el 1 ni copia nada sin índice.
  *
- * Se publica al conectar el USB (`USB_STATE`), que es cuando el PC lo va a leer. El
+ * Se publica al conectar el USB (`USB_STATE`), que es cuando el PC lo va a leer, y
+ * también al cerrarse un incidente o cifrarse una foto ([alCambiarEvidencia]): una
+ * unidad que se queda en el dock no tiene más flancos de USB (16-dic-2026, la Pi
+ * leía un índice de antes de la grabación). El
  * hash de cada fichero se guarda en caché por tamaño y fecha: un vídeo de dos minutos
  * no se vuelve a leer entero en cada enchufada.
  *
@@ -64,6 +67,11 @@ object DescargaPc {
     }
 
     val filtro: IntentFilter get() = IntentFilter(ACCION_USB_STATE)
+
+    /** Evidencia nueva lista para el PC: se rehace el índice, enchufada o no. */
+    fun alCambiarEvidencia() {
+        FalconApp.contextoSiHay()?.let { publicar(it.applicationContext) }
+    }
 
     fun publicar(context: Context) = executor.execute {
         runCatching { escribirIndice(context) }

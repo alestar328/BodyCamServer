@@ -700,7 +700,7 @@ class UploadService : IntentService("FalconUploadService") {
         // hay uno (ver puedeSalir); esto es la segunda barrera.
         val plain = EvidenceStore.incidentSegments(incidentId).singleOrNull() ?: return null
         Log.w(TAG, "$incidentId: sin cifrar al cerrar — se reintenta el cifrado antes de subir")
-        val sealed = EvidenceCrypto.seal(plain) ?: return null
+        val sealed = EvidenceCrypto.seal(plain, EvidenceStore.cifradoDe(incidentId, plain)) ?: return null
         if (!EvidenceStore.addCrypto(incidentId, sealed)) {
             Log.w(TAG, "$incidentId: cifrado, pero el manifest no lo recoge")
         }

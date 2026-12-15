@@ -55,16 +55,20 @@ object PosicionGnss {
         !f.lat.isNaN() && !f.lon.isNaN() && f.lat in -90.0..90.0 && f.lon in -180.0..180.0 &&
             !(f.lat == 0.0 && f.lon == 0.0)
 
+    private fun anotar(l: Location, enVivo: Boolean) {
+        val f = Fijo(
+            l.latitude, l.longitude,
+            if (l.hasAccuracy()) l.accuracy else null,
+            l.elapsedRealtimeNanos,
+        )
+        ultimo = f
+        RecorridoIncidente.anotar(f)
+        // La hora de la unidad sale de aquí cuando no tiene red (HoraGnss, 16-dic).
+        HoraGnss.alFijo(l, enVivo)
+    }
+
     private val oyente = object : LocationListener {
-        override fun onLocationChanged(l: Location) {
-            val f = Fijo(
-                l.latitude, l.longitude,
-                if (l.hasAccuracy()) l.accuracy else null,
-                l.elapsedRealtimeNanos,
-            )
-            ultimo = f
-            RecorridoIncidente.anotar(f)
-        }
+        override fun onLocationChanged(l: Location) = anotar(l, enVivo = true)
         override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
         override fun onProviderEnabled(provider: String) { Log.i(TAG, "GNSS activado") }
         override fun onProviderDisabled(provider: String) { Log.w(TAG, "GNSS desactivado en el sistema") }
@@ -89,7 +93,7 @@ object PosicionGnss {
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, INTERVALO_MS, 0f, oyente, Looper.getMainLooper())
             escuchando = true
             // La última conocida sirve si es reciente: [paraStatus] descarta las viejas.
-            lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { oyente.onLocationChanged(it) }
+            lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { anotar(it, enVivo = false) }
             Log.i(TAG, "escucha GNSS encendida")
         } catch (e: Exception) {
             Log.w(TAG, "no se pudo pedir la posición: ${e.javaClass.simpleName}")
