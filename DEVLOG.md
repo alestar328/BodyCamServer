@@ -3088,3 +3088,13 @@ Tests: `AltaYWifiTest` (10). 246 tests, 0 fallos. Release 1.6 (7) con SHA-256 31
 **Riesgo aceptado:** una release sin alta tiene adb abierto. Sin identidad no puede emparejarse ni subir.
 
 Respuesta de Nexus: en producción el secreto de enrolamiento está vacío, así que `devices/enroll` acepta a cualquiera. Nexus propone al usuario una clave de integración `nxk_` con el permiso `device.enroll` para la Pi (revocable y auditada). El script sirve tal cual; sin token no intenta el alta. Pendiente del usuario.
+
+## 2026-12-16 (7) — Actualización de la app desde el dock por MTP (encargo de Nexus aprobado por el usuario; develop, sin instalar)
+
+- `descarga_pc.json` lleva `app: {version_name, version_code}`.
+- `ActualizacionApp`:
+  - `vigilarDock` cada 15 s mientras USB_STATE está conectado (lo arranca y lo para `DescargaPc.receptor`);
+  - `revisarDock`: `/sdcard/FalconOne/actualizar/app.apk` (solo si el tamaño es estable) → copia a cacheDir con sha256 → BORRA el de /sdcard → `comprobar` (paquete, más nuevo, mismo firmante) → `ofrecerCuandoSePueda` (silenciosa como DO; espera nueva «closing» con `CierreIncidente.cerrando()`);
+  - `actualizar/resultado.txt`: OK (lo escribe `alArrancar` en la versión nueva, por la marca privada `actualizacion_dock`), RECHAZADO o PENDIENTE, con MediaScanner.
+- Tests: `ActualizacionDockTest` (5). 251 tests, 0 fallos. Release 1.6 (7) con SHA-256 a4739d1d….
+- Formato confirmado a Nexus. Solo existe desde la 1.6: la W1 de pruebas (1.4) sigue necesitando reset y aprovisionar.

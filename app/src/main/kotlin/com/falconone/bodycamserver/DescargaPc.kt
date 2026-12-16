@@ -62,6 +62,8 @@ object DescargaPc {
                 Log.d(TAG, "USB conectado: se publica el índice para el PC")
                 publicar(context.applicationContext)
             }
+            // Actualización por el dock: se mira mientras siga enchufada.
+            if (conectado != conectadoAntes) ActualizacionApp.vigilarDock(context, conectado)
             conectadoAntes = conectado
         }
     }
@@ -124,6 +126,8 @@ object DescargaPc {
             .put("formato", FORMATO)
             .put("bwc", BodycamIdentity.bwcId(context))
             .put("generado_ms", System.currentTimeMillis())
+            // Versión instalada: la Pi decide con esto si copia un APK nuevo (16-dic).
+            .apply { ActualizacionApp.versionParaIndice(context)?.let { put("app", it) } }
             .put("ficheros", ficheros)
 
         val tmp = File(raiz, "$INDICE.tmp")

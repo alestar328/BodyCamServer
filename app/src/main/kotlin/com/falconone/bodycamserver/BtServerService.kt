@@ -470,6 +470,8 @@ class BtServerService : Service() {
         // La unidad escucha el canal todo el tiempo, para que el PTT de los teléfonos
         // suene por su altavoz. En el executor: crear el RtcEngine tarda.
         executor.execute { LivestreamService.escuchar(applicationContext) }
+        // Si esta versión la instaló el dock, se lo confirma a la Pi (actualizar/resultado.txt).
+        executor.execute { ActualizacionApp.alArrancar(applicationContext) }
         // Redes que dejó la Raspberry al aprovisionar (wifi.conf): se guardan y se borra.
         executor.execute { RedWifi.importarFichero(applicationContext) }
         // Lo que versiones anteriores dejaron en claro en /sdcard, a privado (16-dic).

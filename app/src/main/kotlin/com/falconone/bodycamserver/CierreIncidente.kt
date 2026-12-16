@@ -40,6 +40,9 @@ object CierreIncidente {
 
     fun liberar(id: String) { enCurso.remove(id) }
 
+    /** Hay algún cierre (unir, cifrar, manifest) en marcha en este proceso. */
+    fun cerrando(): Boolean = enCurso.isNotEmpty()
+
     /** Une el vídeo y lo anota como `ensamblado`. Null si algo falla. */
     fun unir(id: String, armado: Long, disparo: Long, parada: Long): File? {
         val marca = (EvidenceStore.hechosDe(id).lectura as? EstadoIncidente.Lectura.Leida)?.marca

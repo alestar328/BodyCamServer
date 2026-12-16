@@ -40,6 +40,18 @@ private const val TAG = "FalconUpdate"
  *
  * El resultado lo ve Nexus por `app_version_code` en `health` cuando la nueva arranca,
  * y mientras tanto por `health.app_update` ([estadoParaSalud]).
+ *
+ * **Desde el dock, sin red ni adb (16-dic-2026, encargo de Nexus aprobado por el
+ * usuario):** la Raspberry ve la versión instalada en `descarga_pc.json` (`app`) y,
+ * si tiene una mayor, la copia por MTP a `/sdcard/FalconOne/actualizar/app.apk`
+ * (escrita como `.part` y renombrada). La W1 la mira al enchufarse y cada
+ * [DOCK_CADA_S] s mientras sigue enchufada ([vigilarDock]): la copia a privado, borra
+ * la de /sdcard y aplica las MISMAS comprobaciones (paquete, mayor que la instalada,
+ * mismo firmante) y las mismas esperas, más «cerrando un incidente». El resultado va
+ * a `actualizar/resultado.txt`: `OK <vc>`, `RECHAZADO <motivo>` o `PENDIENTE <motivo>`.
+ * El OK lo escribe la versión nueva al arrancar ([alArrancar]): al instalarse, el
+ * proceso viejo muere. Reinstalar el mismo paquete con la misma firma conserva
+ * filesDir (claro, marcas, recibos) y /sdcard.
  */
 object ActualizacionApp {
 
@@ -68,6 +80,11 @@ object ActualizacionApp {
         Thread(r, "actualizacion-app").apply { isDaemon = true }
     }
     @Volatile private var pendiente: Pair<Anuncio, File>? = null
+    /** La pendiente vino del dock: su resultado se escribe en `actualizar/resultado.txt`. */
+    @Volatile private var desdeDock = false
+    @Volatile private var vigilancia: ScheduledFuture<*>? = null
+    const val DOCK_CADA_S = 15L
+    private const val MARCA_DOCK = "actualizacion_dock"
     @Volatile private var reintento: ScheduledFuture<*>? = null
 
     // ── Anuncio ────────────────────────────────────────────────────────────
@@ -180,12 +197,13 @@ object ActualizacionApp {
     /** Si se puede ofrecer ahora mismo, o el motivo para esperar. */
     internal fun motivoParaEsperar(
         grabando: Boolean, postGrabacion: Boolean, sos: Boolean, directo: Boolean, ptt: Boolean,
-        bateria: Int, cargando: Boolean,
+        bateria: Int, cargando: Boolean, cerrando: Boolean = false,
     ): String? = when {
         grabando || postGrabacion -> "recording"
         sos -> "sos"
         directo -> "live"
         ptt -> "ptt"
+        cerrando -> "closing"
         !cargando && bateria in 0..BATERIA_MINIMA -> "battery"
         else -> null
     }
@@ -200,6 +218,8 @@ object ActualizacionApp {
             ptt = LivestreamService.isMicEnabled,
             bateria = Bateria.nivel,
             cargando = Bateria.enchufada,
+            // Instalar mata el proceso: un cierre a medias se reanudaría, pero mejor no.
+            cerrando = CierreIncidente.cerrando(),
         )
         // Como device owner, la sesión de PackageInstaller instala sin preguntar y sin
         // el permiso de «fuentes desconocidas» (12-dic).
@@ -207,6 +227,7 @@ object ActualizacionApp {
         val permitido = propietario || Build.VERSION.SDK_INT < 26 || context.packageManager.canRequestPackageInstalls()
         if (espera != null || !permitido) {
             estado = Estado(a.versionCode, if (!permitido) "blocked" else "deferred", espera ?: "unknown_sources")
+            if (desdeDock) resultadoDock("PENDIENTE ${espera ?: "unknown_sources"}")
             if (reintento == null) {
                 reintento = hilo.schedule({ reintento = null; ofrecerCuandoSePueda(context) }, REINTENTO_MIN, TimeUnit.MINUTES)
             }
@@ -235,6 +256,8 @@ object ActualizacionApp {
                 )
                 sesion.commit(pi.intentSender)
             }
+            // La nueva arranca con el proceso nuevo y es la que escribe el OK.
+            if (desdeDock) runCatching { File(context.filesDir, MARCA_DOCK).writeText("${a.versionCode}") }
             val silenciosa = DeviceOwner.esPropietario(context)
             // Estados de presence.md: «offered» con detalle «silent» = sin preguntar.
             estado = if (silenciosa) Estado(a.versionCode, "offered", "silent") else Estado(a.versionCode, "offered")
@@ -243,6 +266,11 @@ object ActualizacionApp {
         } catch (e: Exception) {
             Log.e(TAG, "no se pudo abrir la instalación: ${e.message}", e)
             estado = Estado(a.versionCode, "failed", "session")
+            if (desdeDock) {
+                resultadoDock("RECHAZADO session")
+                File(context.filesDir, MARCA_DOCK).delete()
+                limpiar(context)
+            }
         }
     }
 
@@ -266,7 +294,11 @@ object ActualizacionApp {
                     Log.w(TAG, "actualización no instalada: $s $detalle")
                     // Si el agente la rechazó, se vuelve a ofrecer en la próxima revisión.
                     estado = Estado(vc, if (s == PackageInstaller.STATUS_FAILURE_ABORTED) "deferred" else "failed", detalle)
-                    if (s != PackageInstaller.STATUS_FAILURE_ABORTED) limpiar(context)
+                    if (desdeDock) {
+                        resultadoDock("RECHAZADO install: $detalle")
+                        File(context.filesDir, MARCA_DOCK).delete()
+                    }
+                    if (s != PackageInstaller.STATUS_FAILURE_ABORTED || desdeDock) limpiar(context)
                 }
             }
         }
@@ -274,7 +306,115 @@ object ActualizacionApp {
 
     private fun limpiar(context: Context) {
         pendiente = null
+        desdeDock = false
         File(context.cacheDir, "update").listFiles()?.forEach { it.delete() }
+    }
+
+    // ── Desde el dock (MTP) ────────────────────────────────────────────────
+
+    private val carpetaDock: File
+        get() = File(File(android.os.Environment.getExternalStorageDirectory(), "FalconOne"), "actualizar")
+
+    /** Mientras está enchufada, mira cada [DOCK_CADA_S] s si la Pi dejó un APK. */
+    fun vigilarDock(context: Context, enchufada: Boolean) {
+        val app = context.applicationContext
+        vigilancia?.cancel(false)
+        vigilancia = if (enchufada) hilo.scheduleWithFixedDelay(
+            { runCatching { revisarDock(app) }.onFailure { Log.e(TAG, "dock", it) } },
+            0, DOCK_CADA_S, TimeUnit.SECONDS,
+        ) else null
+    }
+
+    /** `app` de `descarga_pc.json`: lo que la Pi compara con su APK. */
+    fun versionParaIndice(context: Context): JSONObject? = runCatching {
+        val p = context.packageManager.getPackageInfo(context.packageName, 0)
+        JSONObject().put("version_name", p.versionName.orEmpty()).put("version_code", versionDe(p))
+    }.getOrNull()
+
+    /** El APK que dejó la Pi: se copia a privado, se borra de /sdcard y se comprueba. */
+    internal fun revisarDock(context: Context) {
+        val apk = File(carpetaDock, "app.apk")
+        if (!apk.isFile) return
+        // Que la Pi haya terminado: el tamaño no cambia entre dos lecturas.
+        val tam = apk.length()
+        Thread.sleep(1_000)
+        if (apk.length() != tam || tam == 0L) return
+        val dir = File(context.cacheDir, "update").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
+        val copia = File(dir, "dock.apk")
+        val sha = try {
+            val md = MessageDigest.getInstance("SHA-256")
+            apk.inputStream().use { e ->
+                copia.outputStream().use { s ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = e.read(buf)
+                        if (n < 0) break
+                        md.update(buf, 0, n)
+                        s.write(buf, 0, n)
+                    }
+                }
+            }
+            md.digest().joinToString("") { "%02x".format(it) }
+        } catch (e: IOException) {
+            copia.delete()
+            resultadoDock("RECHAZADO copy: ${e.message}")
+            return
+        } finally {
+            // Se haya podido o no, en /sdcard no se queda: ni en bucle ni a la vista.
+            apk.delete()
+        }
+        // Lo que hubiera pendiente de Nexus se descartó con la carpeta: manda el dock.
+        pendiente = null
+        val pm = context.packageManager
+        @Suppress("DEPRECATION")
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val archivo = pm.getPackageArchiveInfo(copia.absolutePath, flags)
+        val propio = runCatching { pm.getPackageInfo(context.packageName, flags) }.getOrNull()
+        val vc = archivo?.let { versionDe(it) } ?: 0L
+        // Aquí no hay anuncio de Nexus: lo pone el propio APK. Se exige lo mismo
+        // (paquete, más nuevo, mismo firmante); el sha es el leído.
+        val anuncio = Anuncio("dock", archivo?.versionName.orEmpty(), vc, sha, copia.length(), "dock", false)
+        val motivo = comprobar(
+            anuncio, shaDescargado = sha,
+            paqueteArchivo = archivo?.packageName, versionArchivo = archivo?.let { versionDe(it) },
+            firmanteArchivo = archivo?.let { firmanteDe(it) },
+            paqueteInstalado = context.packageName, versionInstalada = propio?.let { versionDe(it) },
+            firmanteInstalado = propio?.let { firmanteDe(it) },
+        )
+        if (motivo != null) {
+            Log.e(TAG, "APK del dock rechazado ($motivo): se borra")
+            copia.delete()
+            estado = Estado(vc, "failed", "dock:$motivo")
+            resultadoDock("RECHAZADO $motivo")
+            return
+        }
+        Log.i(TAG, "APK del dock válido: ${anuncio.versionName} ($vc), sha $sha")
+        estado = Estado(vc, "downloaded", "dock")
+        desdeDock = true
+        pendiente = anuncio to copia
+        ofrecerCuandoSePueda(context)
+    }
+
+    /** La versión nueva, al arrancar: si la instaló el dock, lo confirma. */
+    fun alArrancar(context: Context) {
+        val marca = File(context.filesDir, MARCA_DOCK)
+        val esperada = runCatching { marca.readText().trim().toLong() }.getOrNull() ?: return
+        marca.delete()
+        val instalada = versionCodeInstalado(context) ?: 0L
+        resultadoDock(if (instalada >= esperada) "OK $instalada" else "RECHAZADO install: sigue la $instalada")
+        Log.i(TAG, "actualización por el dock: instalada $instalada (esperada $esperada)")
+    }
+
+    private fun resultadoDock(texto: String) {
+        runCatching {
+            carpetaDock.mkdirs()
+            val f = File(carpetaDock, "resultado.txt")
+            f.writeText(texto + "\n")
+            // Para que la Pi lo vea por MTP sin reconectar.
+            android.media.MediaScannerConnection.scanFile(FalconApp.context, arrayOf(f.absolutePath), null, null)
+        }.onFailure { Log.w(TAG, "no se pudo escribir el resultado del dock: ${it.message}") }
+        Log.i(TAG, "dock: $texto")
     }
 
     // ── Para health ────────────────────────────────────────────────────────
