@@ -12,8 +12,8 @@ private const val TAG = "FalconRadios"
  * sistema queda bloqueada, así que el agente los gobierna desde el carrusel.
  *
  * Android 9 (targetSdk 28) aún deja a una app encender y apagar las dos radios y
- * elegir entre las redes wifi guardadas. Las redes nuevas (con contraseña) no se
- * teclean aquí: no caben en 3 cm. Llegarán por el teléfono o por Nexus.
+ * elegir entre las redes wifi guardadas. Las redes nuevas no se teclean (no caben en
+ * 3 cm): se leen de un QR con la cámara o de un wifi.conf de la Raspberry ([RedWifi]).
  *
  * Apagar el Bluetooth corta el enlace con el teléfono. Al encenderlo, el servidor
  * vuelve a escuchar solo (BtServerService.acceptLoop reintenta cada segundo).
@@ -50,7 +50,7 @@ object RadiosUnidad {
         wifi(context).connectionInfo?.ssid?.let(::limpiarSsid)
     }.getOrNull()
 
-    /** Salta a la siguiente red guardada. Devuelve su nombre, o null si no hay otra. */
+    /** Salta a la siguiente red guardada. Devuelve su nombre, o null si toca leer un QR (tras la última). */
     @Suppress("DEPRECATION")
     fun siguienteRed(context: Context): String? = runCatching {
         val w = wifi(context)
@@ -64,12 +64,13 @@ object RadiosUnidad {
         destino
     }.getOrNull()
 
-    /** La red que va después de [actual] en [redes], en círculo. Pura, para los tests. */
+    /**
+     * La red que va después de [actual] en [redes]. Tras la última (o sin ninguna),
+     * null: el siguiente paso del ciclo es «añadir una red por QR». Pura, para los tests.
+     */
     internal fun siguienteDe(redes: List<String>, actual: String?): String? {
-        if (redes.isEmpty()) return null
         val i = redes.indexOf(actual)
-        if (i >= 0 && redes.size == 1) return null
-        return redes[(i + 1) % redes.size]
+        return redes.getOrNull(i + 1)
     }
 
     /** `"Oficina"` → `Oficina`; las vacías y `<unknown ssid>` → null. */

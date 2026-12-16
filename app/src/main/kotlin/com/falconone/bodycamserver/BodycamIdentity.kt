@@ -147,6 +147,9 @@ object BodycamIdentity {
      * movil). Un certificado de pruebas no deja credencial en el backend, asi que
      * no hay nada que proteger: la W1 del 7-sep lo tenia y se quedaba sin migrar.
      */
+    /** Tiene un certificado emitido por la CA de AeriaOne: está dada de alta. */
+    fun dadaDeAlta(): Boolean = runCatching { tieneCertificadoEmitido() }.getOrDefault(false)
+
     private fun tieneCertificadoEmitido(): Boolean {
         val cert = certificado() ?: return false
         if (cert.issuerX500Principal == cert.subjectX500Principal) return false

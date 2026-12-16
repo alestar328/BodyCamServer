@@ -3046,3 +3046,45 @@ El usuario eligió la opción a: el claro, a privado. También pidió subir la v
 - versionCode 6, versionName 1.5. Release con SHA-256 8a9c5042…, firma ddc59fd4….
 - Tests: `ClaroPrivadoTest` (6, nuevos); `CierreTest` bloquea ahora la carpeta privada. 237 tests, 0 fallos.
 - Sin probar en la W1. Avisado a Nexus: por MTP ya no se ven buffer/ ni los .mp4, y queda una fila nueva para la release-checklist.
+
+## 2026-12-16 (5) — Wifi sin redes nuevas y W1 release imposible de dar de alta (diagnóstico)
+
+El usuario: el botón de wifi solo enciende y apaga, y el teléfono no puede hacer nada por BT.
+- **Wifi:** `RadiosUnidad` solo enciende o apaga y salta entre las redes YA guardadas. Tras el reset no hay ninguna. Añadir una red nueva no existe.
+- **BT:** la W1 no tiene identidad, porque el reset borró las claves, y el emparejamiento responde «AUTH_FAIL: esta bodycam no está dada de alta».
+- **Fallo grave descubierto:** una W1 release NO tiene forma de darse de alta. El alta solo existe por intent de adb en debug (`atenderAltaDeIdentidadDebug`). Ni la W1 ni el teléfono tienen PROV_CSR/PROV_CERT por BT. Corrige lo dicho el 16-dic (1)-(2), que el alta «iba por el teléfono». Corregido ante Nexus.
+- Propuesto al usuario, sin decidir:
+  - alta hecha por la Pi al aprovisionar: órdenes de alta en release solo si la unidad no tiene identidad, y token de enrolamiento en la Pi;
+  - wifi por QR leído con la cámara de la W1 (el formato de compartir wifi de Android) y/o un `wifi.conf` que deja la Pi.
+
+## 2026-12-16 (6) — Alta por la Raspberry y wifi por QR o wifi.conf, v1.6 (7) (decisión del usuario; develop, sin instalar)
+
+El usuario decidió 1a (el alta la hace la Pi) y 2c (QR y fichero).
+
+**Alta (`AltaPorCable.kt`, nuevo, sustituye a `atenderAltaDeIdentidadDebug`):**
+- las mismas órdenes de intent (`bwc_enroll`, `bwc_cert`, `bwc_anchor`, `bwc_user_anchor`), ahora también en release, pero SOLO sin certificado emitido y con adb encendido;
+- el CSR va a `/sdcard/FalconOne/alta/bwc.csr.pem` y el resultado a `alta/resultado.txt`;
+- `alta/estado` se escribe en cada arranque;
+- tras «OK», `aplicarPoliticas` a los 8 s, que cierra adb;
+- `BodycamIdentity.dadaDeAlta()` es nuevo;
+- `DeviceOwner.adbAbierto(debug, dadaDeAlta)`: la release sin alta deja adb abierto.
+
+**Wifi:**
+- `RedWifi.kt` (formato `WIFI:` con escapes; WPA/WEP/abierta/oculta; sustituye la red del mismo nombre; las claves no van al log);
+- `EscanerQrWifi.kt` (ZXing core 3.5.3, sobre los JPEG del visor: no corta el pre-roll; 60 s; cancelable);
+- en el carrusel, la franja WIFI pasa por las redes guardadas y, tras la última (o sin ninguna), lee un QR («Add by QR ›» / «Show Wi-Fi QR ✕»);
+- `wifi.conf` se importa al arrancar y al desenchufar, y se BORRA.
+
+**`aprovisionar.sh`:**
+- ALTA=1 por defecto: paso 6c contra `{API_URL}iam/devices/enroll` con el token (IAM_ENROLLMENT_TOKEN o /etc/aeria/alta.token); guarda la respuesta antes de instalar;
+- WIFI_CONF opcional;
+- códigos 17 (token) y 18 (409 → «Allow re-enrollment»);
+- quitado un CR literal en `tr -d`.
+
+Tests: `AltaYWifiTest` (10). 246 tests, 0 fallos. Release 1.6 (7) con SHA-256 319b1a32…, firma ddc59fd4….
+
+**Sin probar:** en la W1 y contra Nexus (falta el token). Encargo a Nexus, guardado también en su memoria: token, regla de disparo SIN_ALTA y cómo pasar la W1 de pruebas a la 1.6.
+
+**Riesgo aceptado:** una release sin alta tiene adb abierto. Sin identidad no puede emparejarse ni subir.
+
+Respuesta de Nexus: en producción el secreto de enrolamiento está vacío, así que `devices/enroll` acepta a cualquiera. Nexus propone al usuario una clave de integración `nxk_` con el permiso `device.enroll` para la Pi (revocable y auditada). El script sirve tal cual; sin token no intenta el alta. Pendiente del usuario.

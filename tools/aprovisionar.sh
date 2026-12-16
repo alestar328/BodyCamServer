@@ -14,14 +14,24 @@
 #   3. activar el servicio de accesibilidad (teclas físicas con la pantalla apagada);
 #   4. conceder los permisos (la app también lo hace sola al ser propietaria);
 #   5. dpm set-device-owner;
-#   6. opcional, ALTA=1 y solo con debug: alta de identidad contra el IAM
-#      (tools/alta-bodycam-iam.sh). Con release el alta va por el teléfono;
-#   6b. escribir /sdcard/FalconOne/upload.conf con las direcciones de Nexus (BASE_URL y
+#   6. escribir /sdcard/FalconOne/upload.conf con las direcciones de Nexus (BASE_URL y
 #      API_URL). Sin él la unidad no sube, no entra con placa y PIN, no avisa del SOS y
-#      no se actualiza; y con un release, tras el paso 7 ya no hay adb para ponerlo.
-#      Sin token: en release solo valen el del teléfono y el de la sesión propia;
-#   7. abrir la app: aplica las políticas. CON UN APK RELEASE ESTO CIERRA ADB en la
-#      unidad. Con un APK debug, adb sigue abierto.
+#      no se actualiza. Sin token: en release solo valen el del teléfono y el de la
+#      sesión propia;
+#   6b. opcional, WIFI_CONF=fichero: copiarlo a /sdcard/FalconOne/wifi.conf (una red
+#      por línea, formato del QR de Android: WIFI:T:WPA;S:nombre;P:clave;;). La app
+#      guarda las redes, se conecta a la primera y BORRA el fichero;
+#   6c. ALTA (por defecto, 1): alta de identidad contra el IAM de Nexus (16-dic):
+#      la unidad deja su CSR en /sdcard/FalconOne/alta/, se manda a
+#      POST {API_URL}iam/devices/enroll con el token de alta, y el certificado y las
+#      anclas vuelven a la unidad, que comprueba la posesión de la clave. Vale con
+#      release: la app atiende el alta solo si aún no tiene identidad y adb está
+#      encendido, y una release SIN alta deja adb abierto. Con el alta hecha, la app
+#      CIERRA ADB a los pocos segundos. Una unidad que ya tenía alta se respeta.
+#      Token: IAM_ENROLLMENT_TOKEN, o el fichero TOKEN_ALTA (/etc/aeria/alta.token).
+#      Hacen falta openssl, curl, base64 y python3;
+#   7. abrir la app (si el alta no lo hizo ya): aplica las políticas. Con un APK
+#      release y la unidad dada de alta, ESTO CIERRA ADB. Con debug, adb sigue abierto.
 #
 # Antes de tocar ninguna unidad se comprueba la FIRMA del APK: tiene que ser la de
 # falconone-release.jks (FIRMA). Hace falta apksigner (Debian: `apt install apksigner`;
@@ -29,7 +39,7 @@
 #
 # Uso:
 #   tools/aprovisionar.sh RUTA.apk [SERIE ...]
-#   APK=RUTA.apk [SERIES="A B"] [ALTA=1] [FIRMA=no] [MODELOS="X Y"] [REGISTRO=dir] tools/aprovisionar.sh
+#   APK=RUTA.apk [SERIES="A B"] [ALTA=0] [WIFI_CONF=redes.conf] [FIRMA=no] [MODELOS="X Y"] [REGISTRO=dir] tools/aprovisionar.sh
 #   Sin series: todas las de `adb devices` en estado device.
 #
 # Códigos de salida (con una sola unidad, el de esa unidad; con varias, 0 si todas
@@ -43,9 +53,12 @@
 #   11 ya tiene otro device owner
 #   12 falló la instalación
 #   13 no se pudo poner el device owner
-#   14 falló el alta (ALTA=1), o ALTA=1 con un release
-#   15 no se pudo escribir upload.conf
+#   14 falló el alta (CSR, certificado o respuesta de Nexus inesperada)
+#   15 no se pudo escribir upload.conf o wifi.conf
 #   16 la app no arrancó
+#   17 sin token de alta, o Nexus lo rechazó (401/403)
+#   18 Nexus ya tiene esa BWC dada de alta (unidad restablecida): pulsar «Allow
+#      re-enrollment» en Devices del panel y volver a conectarla
 #
 # Resultado: una línea por unidad en REGISTRO/aprovisionamiento-AAAAMMDD-HHMMSS.csv
 # (serie, bwc, depurable, resultado, código, detalle) y un log por unidad.
@@ -71,7 +84,10 @@ ACCESIBILIDAD="$PKG/.ButtonAccessibilityService"
 if [ -z "${APK:-}" ] && [ $# -gt 0 ]; then APK=$1; shift; fi
 APK=${APK:-}
 SERIES=${SERIES:-$*}
-ALTA=${ALTA:-0}
+ALTA=${ALTA:-1}
+WIFI_CONF=${WIFI_CONF:-}
+TOKEN_ALTA=${TOKEN_ALTA:-/etc/aeria/alta.token}
+PY=${PYTHON:-$(command -v python3 || command -v python)}
 # SHA-256 del certificado de falconone-release.jks (CN=FalconOne). «no» = no comprobar.
 FIRMA=${FIRMA:-ddc59fd453bc3500886c824be4707750d9d876ed88a5dbc708457591f45e57ba}
 # ro.product.model admitidos, separados por espacios. Vacío = no se comprueba.
@@ -101,6 +117,16 @@ if [ "$FIRMA" != "no" ]; then
     echo "Firma del APK: falconone-release (ok)"
 fi
 
+if [ "$ALTA" = "1" ]; then
+    # El token no se escribe nunca en el log ni en el CSV.
+    TOKEN=${IAM_ENROLLMENT_TOKEN:-$(cat "$TOKEN_ALTA" 2>/dev/null | tr -d '\r\n')}
+    for h in openssl curl base64; do
+        command -v "$h" >/dev/null 2>&1 || { echo "Falta $h para el alta (o ALTA=0)." >&2; exit 2; }
+    done
+    [ -n "$PY" ] || { echo "Falta python3 para el alta (o ALTA=0)." >&2; exit 2; }
+fi
+[ -z "$WIFI_CONF" ] || [ -f "$WIFI_CONF" ] || { echo "WIFI_CONF no existe: $WIFI_CONF" >&2; exit 2; }
+
 [ -n "$SERIES" ] || SERIES=$("$ADB" devices | awk '$2 == "device" { print $1 }')
 [ -n "$SERIES" ] || { echo "No hay unidades por adb." >&2; exit 3; }
 
@@ -110,7 +136,7 @@ una() {
     fin() { echo "$s,$bwc,$depurable,$1,$2,$3" >> "$CSV"; echo "$2" > "$DIR/$s.rc"; echo "[$s] $1 ($2) $3"; }
     {
         echo "== $s $(date)"
-        [ "$(a get-state 2>/dev/null | tr -d '')" = device ] || { fin FALLO 3 "la unidad no responde por adb (¿llave de la Pi sin aceptar?)"; return; }
+        [ "$(a get-state 2>/dev/null | tr -d '\r')" = device ] || { fin FALLO 3 "la unidad no responde por adb (¿llave de la Pi sin aceptar?)"; return; }
         if [ -n "$MODELOS" ]; then
             local modelo
             modelo=$(a shell getprop ro.product.model | tr -d '\r')
@@ -148,31 +174,132 @@ una() {
         fi
         a shell dumpsys device_policy | grep -qi "$PKG" || { fin FALLO 13 "rol no aplicado"; return; }
 
-        if [ "$ALTA" = "1" ] && [ "$depurable" = no ]; then
-            # alta-bodycam-iam.sh necesita run-as y órdenes por adb que solo existen en
-            # debug. Con release, el alta se hace después con el teléfono.
-            fin FALLO 14 "ALTA=1 no sirve con un APK release: dar de alta con el teléfono (rol puesto, adb abierto)"; return
-        fi
-        if [ "$ALTA" = "1" ]; then
-            bash "$(dirname "$0")/alta-bodycam-iam.sh" "$s" || { fin FALLO 14 "alta IAM (rol puesto, adb abierto)"; return; }
-        fi
-        # run-as solo existe en debug; con release el BWC se ve en la pantalla o en Nexus.
-        bwc=$(a shell run-as "$PKG" cat shared_prefs/aeria_bwc_identity.xml 2>/dev/null | grep -o 'BWC-[0-9A-F]*' | head -1)
-        [ -n "$bwc" ] || bwc="(sin alta o release)"
-
         a shell "mkdir -p /sdcard/FalconOne && printf 'base_url=%s\napi_url=%s\n' '$BASE_URL' '$API_URL' > /sdcard/FalconOne/upload.conf"
         a shell cat /sdcard/FalconOne/upload.conf | tr -d '\r' | grep -qx "api_url=$API_URL" \
             || { fin FALLO 15 "upload.conf no escrito (rol puesto, adb abierto)"; return; }
 
-        # Último paso: con release, al abrirse la app cierra adb (puede cortar esta
-        # misma orden: solo cuenta como fallo un error explícito de am).
-        local arranque
-        arranque=$(a shell am start -n "$MAIN" 2>&1 | tr -d '\r')
-        echo "$arranque"
-        if echo "$arranque" | grep -qi "^Error"; then fin FALLO 16 "la app no arrancó"; return; fi
-        fin OK 0 "$([ "$depurable" = no ] && echo 'adb cerrado por la app' || echo 'debug: adb abierto')"
+        if [ -n "$WIFI_CONF" ]; then
+            # Lleva claves: la app lo importa al arrancar y lo borra.
+            a push "$WIFI_CONF" /sdcard/FalconOne/wifi.conf >/dev/null \
+                || { fin FALLO 15 "wifi.conf no copiado (rol puesto, adb abierto)"; return; }
+        fi
+
+        local abierta=no detalle_alta=""
+        if [ "$ALTA" = "1" ]; then
+            alta || return
+            abierta=si
+        fi
+        if [ -z "$bwc" ]; then
+            # run-as solo existe en debug; con release el BWC lo da el alta o la pantalla.
+            bwc=$(a shell run-as "$PKG" cat shared_prefs/aeria_bwc_identity.xml 2>/dev/null | grep -o 'BWC-[0-9A-F]*' | head -1)
+            [ -n "$bwc" ] || bwc="(sin alta)"
+        fi
+
+        # Último paso: con release y alta, al abrirse la app cierra adb (puede cortar
+        # esta misma orden: solo cuenta como fallo un error explícito de am). Si el alta
+        # ya abrió la app, no se repite: adb se está cerrando.
+        if [ "$abierta" = no ]; then
+            local arranque
+            arranque=$(a shell am start -n "$MAIN" 2>&1 | tr -d '\r')
+            echo "$arranque"
+            if echo "$arranque" | grep -q "^Error"; then fin FALLO 16 "la app no arrancó"; return; fi
+        fi
+        if [ "$depurable" = si ]; then
+            fin OK 0 "debug: adb abierto${detalle_alta:+; $detalle_alta}"
+        elif [ "$ALTA" = "1" ]; then
+            fin OK 0 "$detalle_alta; adb cerrado por la app"
+        else
+            fin OK 0 "SIN ALTA (ALTA=0): adb sigue abierto hasta que se dé de alta"
+        fi
     } >> "$log" 2>&1
     tail -1 "$log"
+}
+
+# Alta de identidad (paso 6c). Usa las variables de una(): s, bwc, a, fin, detalle_alta.
+# Devuelve 0 si la unidad queda dada de alta (o ya lo estaba); si no, llama a fin.
+alta() {
+    local d="$DIR/$s-alta" r i
+    mkdir -p "$d"
+    [ -n "${TOKEN:-}" ] || { fin FALLO 17 "sin token de alta (IAM_ENROLLMENT_TOKEN o $TOKEN_ALTA); rol puesto, adb abierto"; return 1; }
+
+    # 1. CSR. Se fuerza el cierre para que la orden entre por onCreate.
+    a shell rm -rf /sdcard/FalconOne/alta
+    a shell am force-stop "$PKG"
+    a shell am start -n "$MAIN" --es bwc_enroll 1 >/dev/null
+    for i in $(seq 30); do
+        if [ "$(a get-state 2>/dev/null | tr -d '\r')" != device ]; then
+            # Solo una unidad YA dada de alta cierra adb al abrirse: se respeta.
+            bwc="(ya dada de alta)"; detalle_alta="ya tenía alta"; return 0
+        fi
+        r=$(a shell cat /sdcard/FalconOne/alta/resultado.txt 2>/dev/null | tr -d '\r')
+        case "$r" in
+            YA_DE_ALTA*) bwc=${r#YA_DE_ALTA }; detalle_alta="ya tenía alta"; return 0 ;;
+            FALLO*) fin FALLO 14 "alta: $r (rol puesto, adb abierto)"; return 1 ;;
+        esac
+        a shell test -s /sdcard/FalconOne/alta/bwc.csr.pem && break
+        sleep 1
+    done
+    a pull /sdcard/FalconOne/alta/bwc.csr.pem "$d/bwc.csr.pem" >/dev/null 2>&1 \
+        || { fin FALLO 14 "la unidad no generó el CSR (rol puesto, adb abierto)"; return 1; }
+    openssl req -in "$d/bwc.csr.pem" -verify -noout 2>/dev/null \
+        || { fin FALLO 14 "CSR ilegible o con firma mala"; return 1; }
+    bwc=$(openssl req -in "$d/bwc.csr.pem" -noout -subject -nameopt multiline | sed -n 's/^ *commonName *= *//p')
+
+    # 2. Alta en Nexus.
+    local modelo so version codigo
+    modelo=$(a shell getprop ro.product.model | tr -d '\r')
+    so=$(a shell getprop ro.build.version.release | tr -d '\r')
+    version=$(a shell dumpsys package "$PKG" | tr -d '\r' | sed -n 's/^ *versionName=//p' | head -1)
+    "$PY" - "$d/bwc.csr.pem" "$modelo" "$so" "$version" > "$d/peticion.json" <<'PY'
+import json, sys
+csr, modelo, so, version = sys.argv[1:5]
+print(json.dumps({
+    "csr_pem": open(csr, encoding="ascii").read(),
+    "device_kind": "bodycam",
+    "attributes": {"model": modelo, "os_version": so, "app_version": version},
+}))
+PY
+    codigo=$(curl -s -m 30 -o "$d/respuesta.json" -w '%{http_code}' \
+        -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN" \
+        --data-binary @"$d/peticion.json" "${API_URL}iam/devices/enroll")
+    case "$codigo" in
+        201) ;;
+        409) fin FALLO 18 "Nexus ya tiene $bwc: «Allow re-enrollment» en Devices y volver a conectarla (adb abierto)"; return 1 ;;
+        401|403) fin FALLO 17 "Nexus rechazó el token de alta ($codigo)"; return 1 ;;
+        *) fin FALLO 14 "Nexus respondió $codigo al alta de $bwc: $(head -c 200 "$d/respuesta.json")"; return 1 ;;
+    esac
+    # La respuesta se guarda ANTES de instalar: Nexus no puede volver a emitir el
+    # certificado (repetir da 409), y sin esto se perdería si la instalación falla.
+    "$PY" - "$d" <<'PY' || { fin FALLO 14 "respuesta de Nexus ilegible"; return 1; }
+import json, os, sys
+d = sys.argv[1]
+r = json.load(open(os.path.join(d, "respuesta.json"), encoding="utf-8"))
+for nombre, clave in (("bwc.crt", "certificate_pem"), ("device-ca.pem", "device_ca_pem"), ("user-ca.pem", "user_ca_pem")):
+    open(os.path.join(d, nombre), "w", newline="\n").write(r[clave])
+open(os.path.join(d, "meta"), "w", newline="\n").write(f'{r["device_id"]} {r["not_after"]}\n')
+PY
+    local device_id not_after
+    read -r device_id not_after < "$d/meta"
+    [ "$device_id" = "$bwc" ] || { fin FALLO 14 "Nexus emitió para $device_id y la unidad es $bwc"; return 1; }
+    openssl verify -CAfile "$d/device-ca.pem" "$d/bwc.crt" >/dev/null 2>&1 \
+        || { fin FALLO 14 "el certificado no lo firma la CA de dispositivos que vino con él"; return 1; }
+
+    # 3. Certificado y anclas a la unidad, que prueba la posesión de la clave.
+    a shell rm -f /sdcard/FalconOne/alta/resultado.txt
+    a shell am force-stop "$PKG"
+    a shell am start -n "$MAIN" \
+        --es bwc_cert "$(base64 -w0 "$d/bwc.crt")" \
+        --es bwc_anchor "$(base64 -w0 "$d/device-ca.pem")" \
+        --es bwc_user_anchor "$(base64 -w0 "$d/user-ca.pem")" >/dev/null
+    for i in $(seq 20); do
+        r=$(a shell cat /sdcard/FalconOne/alta/resultado.txt 2>/dev/null | tr -d '\r')
+        case "$r" in
+            OK*) detalle_alta="alta $bwc hasta $not_after"; return 0 ;;
+            FALLO*) fin FALLO 14 "la unidad no instaló el certificado: $r (respuesta guardada en $d)"; return 1 ;;
+        esac
+        sleep 1
+    done
+    fin FALLO 14 "la unidad no confirmó el certificado (respuesta guardada en $d)"; return 1
 }
 
 mkdir -p "$DIR"

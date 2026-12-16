@@ -85,6 +85,8 @@ data class EstadoCarrusel(
     val telefono: String? = null,
     val wifi: Boolean = false,
     val red: String? = null,
+    /** Buscando un QR de red wifi con la cámara. */
+    val escaneandoQr: Boolean = false,
     /** El agente con sesión (propia o del teléfono), o null. */
     val agente: String? = null,
     /** Su placa (badge), o null sin sesión. */
@@ -110,6 +112,7 @@ data class EstadoCarrusel(
                 telefono = BtServerService.connectedClient?.substringBefore(" ("),
                 wifi = RadiosUnidad.wifiEncendido(activity),
                 red = RadiosUnidad.redActual(activity),
+                escaneandoQr = EscanerQrWifi.activo,
                 agente = oficial.takeIf { it !== SinAgente }?.name,
                 placa = oficial.takeIf { it !== SinAgente }?.badge,
                 hora = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date()),
@@ -139,10 +142,18 @@ class AccionesCarrusel(private val activity: Activity, private val avisar: (Stri
     fun ir() { ModoNoche.ciclarIr() }
     fun bluetooth() { if (!RadiosUnidad.conmutarBluetooth()) avisar("Bluetooth did not respond") }
     fun wifi() { if (!RadiosUnidad.conmutarWifi(activity)) avisar("Wifi did not respond") }
-    fun siguienteRed() = Thread {
-        val red = RadiosUnidad.siguienteRed(activity)
-        avisar(red?.let { "Connecting to $it" } ?: "No other saved network")
-    }.start()
+    /** La franja de la página WIFI: siguiente red guardada; tras la última, leer un QR. */
+    fun siguienteRed() {
+        if (EscanerQrWifi.activo) { EscanerQrWifi.cancelar(); return }
+        Thread {
+            val red = RadiosUnidad.siguienteRed(activity)
+            if (red != null) avisar("Connecting to $red") else escanearQr()
+        }.start()
+    }
+
+    private fun escanearQr() = EscanerQrWifi.escanear(activity) { fin ->
+        avisar(textoQr(fin))
+    }
     fun sesion() = LoginActivity.abrir(activity)
 }
 
@@ -150,6 +161,24 @@ class AccionesCarrusel(private val activity: Activity, private val avisar: (Stri
 
 internal fun textoIr(ir: Boolean?): String = when (ir) { null -> "AUTO"; true -> "ON"; false -> "OFF" }
 internal fun textoOnOff(on: Boolean): String = if (on) "ON" else "OFF"
+
+internal fun textoQr(fin: EscanerQrWifi.Fin): String = when (fin) {
+    is EscanerQrWifi.Fin.Guardada -> "Saved: ${fin.ssid}"
+    is EscanerQrWifi.Fin.Fallo -> "Could not save ${fin.ssid}"
+    EscanerQrWifi.Fin.NoEsWifi -> "That QR is not a Wi-Fi network"
+    EscanerQrWifi.Fin.SinCamara -> "Camera not ready"
+    EscanerQrWifi.Fin.Agotado -> "No QR found"
+    EscanerQrWifi.Fin.Cancelado -> "QR cancelled"
+}
+
+/** El texto de la franja de la página WIFI. */
+internal fun textoFranjaWifi(e: EstadoCarrusel): String = when {
+    e.escaneandoQr -> "Show Wi-Fi QR  ✕"
+    e.mensaje != null -> e.mensaje
+    e.red != null -> "${e.red}  ›"
+    e.wifi -> "Add by QR  ›"
+    else -> "Off"
+}
 
 // ── UI ────────────────────────────────────────────────────────────────────────
 
@@ -271,10 +300,10 @@ private fun PaginaDelCarrusel(p: Pagina, e: EstadoCarrusel, a: AccionesCarrusel?
                 Icono(R.drawable.ic_wifi, if (e.wifi) VERDE else GRIS)
                 Etiqueta("WIFI ${textoOnOff(e.wifi)}")
             }
-            // La franja de abajo cambia de red; el resto enciende o apaga.
+            // La franja de abajo cambia de red y, tras la última, lee un QR; el resto enciende o apaga.
             Box(Modifier.fillMaxWidth().height(34.dp).background(Color(0xFF2C3446), RoundedCornerShape(6.dp))
                 .tocar(a != null && e.wifi, quieto) { a?.siguienteRed() }, contentAlignment = Alignment.Center) {
-                Detalle(e.mensaje ?: e.red?.let { "$it  ›" } ?: if (e.wifi) "No network  ›" else "Off")
+                Detalle(textoFranjaWifi(e))
             }
         }
         Pagina.SESION -> Tocable(a?.let { it::sesion }, quieto) {

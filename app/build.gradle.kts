@@ -23,8 +23,8 @@ android {
         applicationId = "com.falconone.bodycamserver"
         minSdk = 26
         targetSdk = 28
-        versionCode = 6
-        versionName = "1.5"
+        versionCode = 7
+        versionName = "1.6"
 
         // Version piloto sin identidad (2026-09-29): para el manager, que prueba en
         // otro pais sin ordenador y no puede dar de alta la unidad (el alta hoy
@@ -148,6 +148,8 @@ dependencies {
     // NanoHTTPD va incorporado como fuente en src/main/java/fi/iki/elonen con un
     // patch: sin el reverse DNS bloqueante que retrasaba ~10 s cada peticion.
     implementation("io.agora.rtc:full-sdk:4.3.0")
+    // QR de red wifi leído con la cámara de la W1 (EscanerQrWifi, 16-dic). La misma que el teléfono.
+    implementation("com.google.zxing:core:3.5.3")
 
     // Compose, solo para el panel de control (MainActivity). RecordingActivity
     // sigue en Views: lleva un TextureView atado a Camera2 y las capas giradas

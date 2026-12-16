@@ -394,6 +394,8 @@ class BtServerService : Service() {
             if (intent?.action == Intent.ACTION_POWER_DISCONNECTED) {
                 // Sale del cargador o del dock: suele ir a la calle, donde hay cielo.
                 HoraGnss.buscar(this@BtServerService)
+                // Por si la Pi dejó redes nuevas mientras estaba en el dock.
+                executor.execute { RedWifi.importarFichero(applicationContext) }
                 return
             }
             val enDock = intent?.action == Intent.ACTION_DOCK_EVENT
@@ -468,6 +470,8 @@ class BtServerService : Service() {
         // La unidad escucha el canal todo el tiempo, para que el PTT de los teléfonos
         // suene por su altavoz. En el executor: crear el RtcEngine tarda.
         executor.execute { LivestreamService.escuchar(applicationContext) }
+        // Redes que dejó la Raspberry al aprovisionar (wifi.conf): se guardan y se borra.
+        executor.execute { RedWifi.importarFichero(applicationContext) }
         // Lo que versiones anteriores dejaron en claro en /sdcard, a privado (16-dic).
         Thread({ MudanzaClaro.mudar() }, "mudanza-claro").start()
         // Medicion de bateria de la escucha (2026-09-14). Se registra en el contexto de

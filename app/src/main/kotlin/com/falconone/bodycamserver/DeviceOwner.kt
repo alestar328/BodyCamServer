@@ -212,7 +212,7 @@ object DeviceOwner {
 
         esconderAppsDelFabricante(dpm, admin, context)
 
-        Log.i(TAG, "Políticas aplicadas (anclaje pedido: ${kioscoPedido(context)}, adb cerrado: ${!BuildConfig.DEBUG})")
+        Log.i(TAG, "Políticas aplicadas (anclaje pedido: ${kioscoPedido(context)}, adb cerrado: ${!adbAbierto()})")
     }
 
     /**
@@ -254,13 +254,23 @@ object DeviceOwner {
         Manifest.permission.WRITE_EXTERNAL_STORAGE,
     )
 
+    /**
+     * adb abierto: en debug siempre; en release solo mientras la unidad no tenga alta
+     * (16-dic-2026): la Raspberry la da de alta por cable al aprovisionar, y una unidad
+     * sin identidad no puede emparejarse ni subir, así que no hay nada que proteger.
+     * Al instalarse el certificado se cierra ([AltaPorCable]).
+     */
+    internal fun adbAbierto(debug: Boolean, dadaDeAlta: Boolean): Boolean = debug || !dadaDeAlta
+
+    private fun adbAbierto(): Boolean = adbAbierto(BuildConfig.DEBUG, BodycamIdentity.dadaDeAlta())
+
     private fun restricciones(dpm: DevicePolicyManager, admin: ComponentName) {
-        val debug = BuildConfig.DEBUG
+        val debug = adbAbierto()
         restriccionesPara(debug).forEach { restriccion ->
             runCatching { dpm.addUserRestriction(admin, restriccion) }
                 .onFailure { Log.e(TAG, "No se pudo aplicar $restriccion", it) }
         }
-        // En debug, por si la unidad viene de una release: devuelve el acceso por adb.
+        // En debug (o release sin alta), por si venía cerrado: devuelve el acceso por adb.
         if (debug) runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES) }
         // Hora automática obligatoria (integridad de la evidencia).
         @Suppress("DEPRECATION")
@@ -271,7 +281,7 @@ object DeviceOwner {
     private fun ajustesGlobales(dpm: DevicePolicyManager, admin: ComponentName) {
         // adb: encendido por política en debug (que un reinicio o un manotazo en
         // ajustes no nos deje fuera) y apagado en release (decisión del 12-dic).
-        val adb = if (BuildConfig.DEBUG) "1" else "0"
+        val adb = if (adbAbierto()) "1" else "0"
         runCatching { dpm.setGlobalSetting(admin, Settings.Global.ADB_ENABLED, adb) }
             .onFailure { Log.e(TAG, "No se pudo fijar ADB_ENABLED=$adb", it) }
         // Con el cable puesto, la pantalla no se duerme: en banco se depura sin

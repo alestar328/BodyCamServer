@@ -28,7 +28,7 @@ class CarruselBotonesTest {
     @Test fun `wifi - siguiente red guardada en circulo`() {
         val redes = listOf("Base", "Comisaria", "Movil")
         assertEquals("Comisaria", RadiosUnidad.siguienteDe(redes, "Base"))
-        assertEquals("Base", RadiosUnidad.siguienteDe(redes, "Movil"))
+        assertNull("tras la ultima toca leer un QR", RadiosUnidad.siguienteDe(redes, "Movil"))
         assertEquals("Base", RadiosUnidad.siguienteDe(redes, null))
         assertNull(RadiosUnidad.siguienteDe(listOf("Base"), "Base"))
         assertNull(RadiosUnidad.siguienteDe(emptyList(), null))
