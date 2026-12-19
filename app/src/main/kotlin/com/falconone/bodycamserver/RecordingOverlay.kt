@@ -283,20 +283,20 @@ private fun OfficerBadge(officer: Officer) {
     val shadow = TextStyle(shadow = Shadow(color = Color.Black, blurRadius = 6f))
     Column {
         Text(
-            text = "Officer: ${officer.name}",
+            text = tx(R.string.rec_agente, officer.name),
             color = Color.White,
             fontSize = OFFICER_TEXT_SIZE.asFixedSp(),
             fontWeight = FontWeight.Bold,
             style = shadow,
         )
         Text(
-            text = "Rank: ${officer.rank}",
+            text = tx(R.string.rec_rango, officer.rank),
             color = Color.White,
             fontSize = OFFICER_TEXT_SIZE.asFixedSp(),
             style = shadow,
         )
         Text(
-            text = "Badge: ${officer.badge}",
+            text = tx(R.string.rec_placa, officer.badge),
             color = Color.White,
             fontSize = OFFICER_TEXT_SIZE.asFixedSp(),
             style = shadow,
@@ -323,7 +323,7 @@ private fun UploadPrompt(state: PromptState, onAnswer: (Boolean) -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = "Send to the server?",
+            text = tx(R.string.rec_enviar),
             color = Color.White,
             fontSize = QUESTION_TEXT_SIZE.asFixedSp(),
             fontWeight = FontWeight.Bold,
@@ -339,13 +339,13 @@ private fun UploadPrompt(state: PromptState, onAnswer: (Boolean) -> Unit) {
         )
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth()) {
-            AnswerButton("Yes", ANSWER_YES, Modifier.weight(1f)) { onAnswer(true) }
+            AnswerButton(tx(R.string.rec_si), ANSWER_YES, Modifier.weight(1f)) { onAnswer(true) }
             Spacer(Modifier.width(8.dp))
-            AnswerButton("No", ANSWER_NO, Modifier.weight(1f)) { onAnswer(false) }
+            AnswerButton(tx(R.string.rec_no), ANSWER_NO, Modifier.weight(1f)) { onAnswer(false) }
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "No answer in ${state.secondsLeft}s = No",
+            text = tx(R.string.rec_sin_respuesta, state.secondsLeft),
             color = HINT_GREY,
             fontSize = HINT_TEXT_SIZE.asFixedSp(),
         )

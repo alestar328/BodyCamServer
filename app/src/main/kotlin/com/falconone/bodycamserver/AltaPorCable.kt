@@ -46,13 +46,38 @@ object AltaPorCable {
     internal fun permitida(debug: Boolean, dadaDeAlta: Boolean, adbActivo: Boolean): Boolean =
         debug || (!dadaDeAlta && adbActivo)
 
-    /** Deja en `alta/estado` si la unidad tiene alta: así la Pi sabe si tiene que hacerla. */
+    /**
+     * `alta/estado` para la Pi: `DADA_DE_ALTA <BWC>`, `SIN_ALTA`, o `SIN_ALTA OCUPADA <motivo>`
+     * si ahora no se puede cortar la app (recording, sos, live, ptt, closing). El alta hace
+     * `am force-stop`: la Pi solo la relanza con `SIN_ALTA` a secas (acordado con Nexus el 16-dic).
+     */
+    internal fun textoEstado(dadaDeAlta: Boolean, bwc: String?, ocupada: String?): String = when {
+        dadaDeAlta -> "DADA_DE_ALTA $bwc\n"
+        ocupada != null -> "SIN_ALTA OCUPADA $ocupada\n"
+        else -> "SIN_ALTA\n"
+    }
+
+    @Volatile private var ultimoEstado: String? = null
+
+    /** Al arrancar y cada [ActualizacionApp.DOCK_CADA_S] s con el USB puesto; solo escribe si cambia. */
     fun publicarEstado(context: Context) {
         runCatching {
-            carpeta.mkdirs()
-            File(carpeta, "estado").writeText(
-                if (BodycamIdentity.dadaDeAlta()) "DADA_DE_ALTA ${BodycamIdentity.bwcId(context)}\n" else "SIN_ALTA\n"
+            val alta = BodycamIdentity.dadaDeAlta()
+            val ocupada = if (alta) null else ActualizacionApp.motivoParaEsperar(
+                grabando = RecordingActivity.isRecording,
+                postGrabacion = RecordingActivity.postRollRestanteS() > 0,
+                sos = LivestreamService.sosActivo,
+                directo = LivestreamService.isStreaming,
+                ptt = LivestreamService.isMicEnabled,
+                bateria = 100, cargando = true,
+                cerrando = CierreIncidente.cerrando(),
             )
+            val texto = textoEstado(alta, if (alta) BodycamIdentity.bwcId(context) else null, ocupada)
+            val fichero = File(carpeta, "estado")
+            if (texto == ultimoEstado && fichero.isFile) return@runCatching
+            carpeta.mkdirs()
+            fichero.writeText(texto)
+            ultimoEstado = texto
         }.onFailure { Log.w(TAG, "no se pudo publicar el estado del alta: ${it.message}") }
     }
 

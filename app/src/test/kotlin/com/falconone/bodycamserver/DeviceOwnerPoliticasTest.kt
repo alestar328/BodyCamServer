@@ -1,5 +1,6 @@
 package com.falconone.bodycamserver
 
+import android.app.admin.DevicePolicyManager
 import android.os.UserManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,5 +51,21 @@ class DeviceOwnerPoliticasTest {
         assertFalse(DeviceOwner.ordenPermitida("admin soltar", debug = false))
         assertTrue(DeviceOwner.ordenPermitida("admin politicas", debug = false))
         assertTrue(DeviceOwner.ordenPermitida("admin renunciar", debug = true))
+    }
+
+    @Test fun `con la barra del sistema se llega a Ajustes y se vuelve con inicio`() {
+        val p = "com.falconone.bodycamserver"
+        assertEquals(listOf(p), DeviceOwner.paquetesAnclaje(p, barra = false))
+        assertEquals(listOf(p, "com.android.settings"), DeviceOwner.paquetesAnclaje(p, barra = true))
+
+        val sin = DeviceOwner.funcionesAnclaje(barra = false)
+        assertEquals(DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS, sin)
+        val con = DeviceOwner.funcionesAnclaje(barra = true)
+        for (f in listOf(
+            DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS,
+            DevicePolicyManager.LOCK_TASK_FEATURE_NOTIFICATIONS,
+            DevicePolicyManager.LOCK_TASK_FEATURE_SYSTEM_INFO,
+            DevicePolicyManager.LOCK_TASK_FEATURE_HOME,
+        )) assertTrue(con and f != 0)
     }
 }

@@ -128,24 +128,28 @@ object DeviceOwner {
 
         // Anclaje: solo nuestra app puede entrar en lock task. Es el permiso, no
         // la acción — el anclaje lo pide la Activity con startLockTask().
-        runCatching { dpm.setLockTaskPackages(admin, arrayOf(paquete)) }
+        // Con BARRA_SISTEMA (etapa de pruebas, 16-dic) Ajustes también puede abrirse
+        // dentro del anclaje; si no, solo nuestra app.
+        val barra = BuildConfig.BARRA_SISTEMA
+        runCatching { dpm.setLockTaskPackages(admin, paquetesAnclaje(paquete, barra).toTypedArray()) }
             .onFailure { Log.e(TAG, "No se pudo autorizar el anclaje", it) }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             // GLOBAL_ACTIONS = el menú de mantener pulsado el botón de encendido.
             // Se deja a posta: es la única forma de apagar o reiniciar la unidad
-            // en mano sin cable. Todo lo demás (inicio, recientes, notificaciones,
-            // bloqueo de pantalla) se queda fuera.
+            // en mano sin cable. Sin BARRA_SISTEMA, todo lo demás (inicio, recientes,
+            // notificaciones, bloqueo de pantalla) se queda fuera.
             runCatching {
-                dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS)
+                dpm.setLockTaskFeatures(admin, funcionesAnclaje(barra))
             }.onFailure { Log.e(TAG, "No se pudieron fijar las funciones del anclaje", it) }
         }
 
-        // Barra de estado muerta: ni desplegable ni ajustes rápidos. En una
-        // pantalla de 3 cm ya va escondida (ver goImmersive), pero esto cierra
-        // también el deslizamiento que la saca un momento en modo STICKY.
-        runCatching { dpm.setStatusBarDisabled(admin, true) }
-            .onFailure { Log.e(TAG, "No se pudo desactivar la barra de estado", it) }
+        // Sin BARRA_SISTEMA, barra de estado muerta: ni desplegable ni ajustes rápidos.
+        // En una pantalla de 3 cm ya va escondida (ver goImmersive), pero esto cierra
+        // también el deslizamiento que la saca un momento en modo STICKY. Con ella,
+        // se desliza desde arriba y se llega a Ajustes.
+        runCatching { dpm.setStatusBarDisabled(admin, !barra) }
+            .onFailure { Log.e(TAG, "No se pudo fijar la barra de estado", it) }
 
         // Somos el lanzador. Dos cosas a cambio: el botón de inicio vuelve aquí en
         // vez de sacar al agente a la pantalla del fabricante, y la app arranca
@@ -239,6 +243,25 @@ object DeviceOwner {
         add(UserManager.DISALLOW_CREATE_WINDOWS)
         add(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES)
         if (!debug) add(UserManager.DISALLOW_DEBUGGING_FEATURES)
+    }
+
+    /** Ajustes del sistema: lo que se abre desde la barra con BARRA_SISTEMA. */
+    internal const val AJUSTES = "com.android.settings"
+
+    /** Paquetes que pueden estar en primer plano con la pantalla anclada. */
+    internal fun paquetesAnclaje(paquete: String, barra: Boolean): List<String> =
+        if (barra) listOf(paquete, AJUSTES) else listOf(paquete)
+
+    /**
+     * Funciones del sistema dentro del anclaje. Con la barra: notificaciones (bajar la
+     * barra), información del sistema (hora, batería, wifi) e INICIO, que devuelve a la
+     * app desde Ajustes porque somos el lanzador. Sin ella, solo el menú de apagado.
+     */
+    internal fun funcionesAnclaje(barra: Boolean): Int {
+        var f = DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS
+        if (barra) f = f or DevicePolicyManager.LOCK_TASK_FEATURE_NOTIFICATIONS or
+            DevicePolicyManager.LOCK_TASK_FEATURE_SYSTEM_INFO or DevicePolicyManager.LOCK_TASK_FEATURE_HOME
+        return f
     }
 
     /** Todas las que alguna versión ha podido poner: renunciar() las quita todas. */

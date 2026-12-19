@@ -320,7 +320,10 @@ object ActualizacionApp {
         val app = context.applicationContext
         vigilancia?.cancel(false)
         vigilancia = if (enchufada) hilo.scheduleWithFixedDelay(
-            { runCatching { revisarDock(app) }.onFailure { Log.e(TAG, "dock", it) } },
+            {
+                runCatching { revisarDock(app) }.onFailure { Log.e(TAG, "dock", it) }
+                AltaPorCable.publicarEstado(app)
+            },
             0, DOCK_CADA_S, TimeUnit.SECONDS,
         ) else null
     }

@@ -448,9 +448,9 @@ private fun LinkRow(state: PanelState) {
     }
     val icon = if (state.link == Link.OFFLINE) R.drawable.ic_phone_off else R.drawable.ic_phone
     val label = when (state.link) {
-        Link.OFFLINE   -> "Offline"
-        Link.WAITING   -> "Waiting"
-        Link.CONNECTED -> state.clientName ?: "Connected"
+        Link.OFFLINE   -> tx(R.string.pan_sin_conexion)
+        Link.WAITING   -> tx(R.string.pan_esperando)
+        Link.CONNECTED -> state.clientName ?: tx(R.string.pan_conectado)
     }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -506,9 +506,10 @@ private fun IndicatorRow(state: PanelState) {
 @Composable
 private fun UploadRow(text: String) {
     val color = when {
-        text.startsWith("UPLOAD ") && text.endsWith("%") -> BLUE
-        text == "UPLOADED" -> GREEN
-        text == "CANCELLED" -> GREY
+        // Por la situación, no por el texto: el texto va en el idioma del aparato.
+        ProgresoSubida.situacionVisible() == ProgresoSubida.Situacion.SUBIENDO -> BLUE
+        ProgresoSubida.situacionVisible() == ProgresoSubida.Situacion.ENTREGADO -> GREEN
+        ProgresoSubida.situacionVisible() == ProgresoSubida.Situacion.CANCELADO -> GREY
         else -> AMBER   // pausa, sin red, pendiente o rechazado: algo que mirar
     }
     Text(
@@ -552,7 +553,7 @@ private fun SignInRow(onClick: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = "SIGN IN",
+            text = tx(R.string.et_iniciar_sesion),
             color = Color.White,
             fontSize = SOS_TEXT_SIZE.asFixedSp(),
             fontWeight = FontWeight.Bold,

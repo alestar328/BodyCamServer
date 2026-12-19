@@ -45,6 +45,15 @@ android {
             (localProperties.getProperty("TRANSCRIPCION_EN_LA_UNIDAD") ?: "false").toBoolean().toString(),
         )
 
+        // Barra del sistema en el kiosco (2026-12-16, etapa de pruebas, pedido del usuario):
+        // con true se puede bajar la barra de notificaciones y entrar en Ajustes aunque la
+        // app sea device owner. Para cerrarla en produccion: BARRA_SISTEMA=false en
+        // local.properties; la unidad lo recoge al abrirse la app, sin volver al cable.
+        buildConfigField(
+            "boolean", "BARRA_SISTEMA",
+            (localProperties.getProperty("BARRA_SISTEMA") ?: "true").toBoolean().toString(),
+        )
+
         // Solo ARM: x86/x86_64 son de emulador y eran ~90 MB del APK de 217 MB que
         // el manager tenia que pasar a la unidad por Bluetooth.
         ndk {
@@ -120,6 +129,11 @@ android {
             isMinifyEnabled = false
             manifestPlaceholders["usesCleartextTraffic"] = "false"
         }
+    }
+
+    // Robolectric lee strings.xml (textos de pantalla en recursos desde el 19-dic).
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
     }
 
     lint {

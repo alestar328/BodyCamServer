@@ -1,5 +1,8 @@
 package com.falconone.bodycamserver
 
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -7,6 +10,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Carrusel de botones en pantalla (12-dic). */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28], application = FalconApp::class)
 class CarruselBotonesTest {
 
     @Test fun `paginas en orden, grabar primero`() {

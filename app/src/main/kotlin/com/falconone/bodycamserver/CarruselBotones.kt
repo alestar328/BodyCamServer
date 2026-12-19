@@ -131,23 +131,23 @@ class AccionesCarrusel(private val activity: Activity, private val avisar: (Stri
     fun linterna() {
         // Camera1: con la cámara armada no se puede (TorchController). Igual que el botón.
         if (!TorchController.isOn && RecordingActivity.isHoldingCamera) {
-            avisar("Not available while the camera is on"); return
+            avisar(tx(R.string.car_no_con_camara)); return
         }
         Thread {
             val estaba = TorchController.isOn
             val ahora = TorchController.toggle()
-            if (!estaba && !ahora) avisar("Flashlight not available")
+            if (!estaba && !ahora) avisar(tx(R.string.car_linterna_no))
         }.start()
     }
     fun ir() { ModoNoche.ciclarIr() }
-    fun bluetooth() { if (!RadiosUnidad.conmutarBluetooth()) avisar("Bluetooth did not respond") }
-    fun wifi() { if (!RadiosUnidad.conmutarWifi(activity)) avisar("Wifi did not respond") }
+    fun bluetooth() { if (!RadiosUnidad.conmutarBluetooth()) avisar(tx(R.string.car_bt_no)) }
+    fun wifi() { if (!RadiosUnidad.conmutarWifi(activity)) avisar(tx(R.string.car_wifi_no)) }
     /** La franja de la página WIFI: siguiente red guardada; tras la última, leer un QR. */
     fun siguienteRed() {
         if (EscanerQrWifi.activo) { EscanerQrWifi.cancelar(); return }
         Thread {
             val red = RadiosUnidad.siguienteRed(activity)
-            if (red != null) avisar("Connecting to $red") else escanearQr()
+            if (red != null) avisar(tx(R.string.car_conectando, red)) else escanearQr()
         }.start()
     }
 
@@ -159,25 +159,25 @@ class AccionesCarrusel(private val activity: Activity, private val avisar: (Stri
 
 // ── Textos (puros, para los tests) ────────────────────────────────────────────
 
-internal fun textoIr(ir: Boolean?): String = when (ir) { null -> "AUTO"; true -> "ON"; false -> "OFF" }
-internal fun textoOnOff(on: Boolean): String = if (on) "ON" else "OFF"
+internal fun textoIr(ir: Boolean?): String = when (ir) { null -> tx(R.string.et_auto); true -> tx(R.string.et_on); false -> tx(R.string.et_off) }
+internal fun textoOnOff(on: Boolean): String = if (on) tx(R.string.et_on) else tx(R.string.et_off)
 
 internal fun textoQr(fin: EscanerQrWifi.Fin): String = when (fin) {
-    is EscanerQrWifi.Fin.Guardada -> "Saved: ${fin.ssid}"
-    is EscanerQrWifi.Fin.Fallo -> "Could not save ${fin.ssid}"
-    EscanerQrWifi.Fin.NoEsWifi -> "That QR is not a Wi-Fi network"
-    EscanerQrWifi.Fin.SinCamara -> "Camera not ready"
-    EscanerQrWifi.Fin.Agotado -> "No QR found"
-    EscanerQrWifi.Fin.Cancelado -> "QR cancelled"
+    is EscanerQrWifi.Fin.Guardada -> tx(R.string.car_qr_guardada, fin.ssid)
+    is EscanerQrWifi.Fin.Fallo -> tx(R.string.car_qr_fallo, fin.ssid)
+    EscanerQrWifi.Fin.NoEsWifi -> tx(R.string.car_qr_no_wifi)
+    EscanerQrWifi.Fin.SinCamara -> tx(R.string.car_qr_sin_camara)
+    EscanerQrWifi.Fin.Agotado -> tx(R.string.car_qr_agotado)
+    EscanerQrWifi.Fin.Cancelado -> tx(R.string.car_qr_cancelado)
 }
 
 /** El texto de la franja de la página WIFI. */
 internal fun textoFranjaWifi(e: EstadoCarrusel): String = when {
-    e.escaneandoQr -> "Show Wi-Fi QR  ✕"
+    e.escaneandoQr -> tx(R.string.car_franja_escaneando)
     e.mensaje != null -> e.mensaje
     e.red != null -> "${e.red}  ›"
-    e.wifi -> "Add by QR  ›"
-    else -> "Off"
+    e.wifi -> tx(R.string.car_franja_anadir)
+    else -> tx(R.string.car_franja_apagado)
 }
 
 // ── UI ────────────────────────────────────────────────────────────────────────
@@ -228,7 +228,7 @@ private fun BarraSuperior(e: EstadoCarrusel) {
         )
         Spacer(Modifier.weight(1f))
         if (e.grabando) Text("● ${e.elapsed.orEmpty()}", color = ROJO, fontSize = BARRA.asFixedSp(), fontWeight = FontWeight.Bold)
-        else Text(if (e.telefono != null) "PHONE" else "", color = VERDE, fontSize = BARRA.asFixedSp(), fontWeight = FontWeight.Bold)
+        else Text(if (e.telefono != null) tx(R.string.et_telefono) else "", color = VERDE, fontSize = BARRA.asFixedSp(), fontWeight = FontWeight.Bold)
     }
 }
 
@@ -250,7 +250,7 @@ private fun BarraAgente(e: EstadoCarrusel) {
     )
 }
 
-internal const val SIN_SESION = "No session initialized"
+internal val SIN_SESION: String get() = tx(R.string.car_sin_sesion)
 
 internal fun lineaAgente(agente: String?, placa: String?, hora: String?): String =
     if (agente == null) SIN_SESION
@@ -274,25 +274,25 @@ private fun PaginaDelCarrusel(p: Pagina, e: EstadoCarrusel, a: AccionesCarrusel?
                 if (e.grabando) drawRect(ROJO, topLeft = Offset(size.width * 0.2f, size.height * 0.2f), size = Size(size.width * 0.6f, size.height * 0.6f))
                 else drawCircle(ROJO, radius = size.minDimension * 0.4f)
             }
-            Etiqueta(if (e.grabando) "STOP" else "REC", if (e.grabando) ROJO else Color.White)
-            Detalle(e.mensaje ?: if (e.grabando) "Tap to stop" else "Tap to record")
+            Etiqueta(if (e.grabando) tx(R.string.et_stop) else tx(R.string.et_rec), if (e.grabando) ROJO else Color.White)
+            Detalle(e.mensaje ?: if (e.grabando) tx(R.string.car_toca_parar) else tx(R.string.car_toca_grabar))
         }
         Pagina.SOS -> MantenerSos(e, a, quieto)
         Pagina.PTT -> MantenerPtt(e, a, quieto)
         Pagina.LINTERNA -> Tocable(a?.let { it::linterna }, quieto) {
             Icono(R.drawable.ic_linterna, if (e.linterna) AMBAR else Color.White)
-            Etiqueta("LIGHT ${textoOnOff(e.linterna)}")
-            Detalle(e.mensaje ?: "Tap to switch")
+            Etiqueta(tx(R.string.et_luz, textoOnOff(e.linterna)))
+            Detalle(e.mensaje ?: tx(R.string.car_toca_cambiar))
         }
         Pagina.IR -> Tocable(a?.let { it::ir }, quieto) {
             Icono(R.drawable.ic_noche, if (e.ir == true) AMBAR else Color.White)
             Etiqueta("IR ${textoIr(e.ir)}")
-            Detalle(e.mensaje ?: "Tap: auto → on → off")
+            Detalle(e.mensaje ?: tx(R.string.car_ir_ciclo))
         }
         Pagina.BLUETOOTH -> Tocable(a?.let { it::bluetooth }, quieto) {
             Icono(R.drawable.ic_bluetooth, if (e.bluetooth) AZUL else GRIS)
             Etiqueta("BT ${textoOnOff(e.bluetooth)}")
-            Detalle(e.mensaje ?: e.telefono ?: if (e.bluetooth) "No phone" else "Tap to switch on")
+            Detalle(e.mensaje ?: e.telefono ?: if (e.bluetooth) tx(R.string.car_sin_telefono) else tx(R.string.car_toca_encender))
         }
         Pagina.WIFI -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             Column(Modifier.fillMaxWidth().weight(1f).tocar(a != null, quieto) { a?.wifi() },
@@ -308,8 +308,8 @@ private fun PaginaDelCarrusel(p: Pagina, e: EstadoCarrusel, a: AccionesCarrusel?
         }
         Pagina.SESION -> Tocable(a?.let { it::sesion }, quieto) {
             Icono(R.drawable.ic_persona, if (e.agente != null) VERDE else Color.White)
-            Etiqueta(if (e.agente != null) "SIGNED IN" else "SIGN IN", if (e.agente != null) VERDE else Color.White)
-            Detalle(e.agente ?: "Badge and PIN")
+            Etiqueta(if (e.agente != null) tx(R.string.et_sesion_iniciada) else tx(R.string.et_iniciar_sesion), if (e.agente != null) VERDE else Color.White)
+            Detalle(e.agente ?: tx(R.string.car_placa_y_pin))
         }
     }
 }
@@ -388,7 +388,7 @@ private fun MantenerSos(e: EstadoCarrusel, a: AccionesCarrusel?, quieto: () -> B
             Text("SOS", color = Color.White, fontSize = 22.dp.asFixedSp(), fontWeight = FontWeight.Bold)
         }
         Etiqueta(if (e.sos) "SOS ON" else "SOS", if (e.sos) ROJO else Color.White)
-        Detalle(if (e.sos) "Hold 2 s to stop" else "Hold 2 s")
+        Detalle(if (e.sos) tx(R.string.car_sos_parar) else tx(R.string.car_sos_mantener))
     }
 }
 
@@ -422,8 +422,8 @@ private fun MantenerPtt(e: EstadoCarrusel, a: AccionesCarrusel?, quieto: () -> B
         verticalArrangement = Arrangement.Center,
     ) {
         Icono(R.drawable.ic_mic, if (e.ptt) VERDE else Color.White)
-        Etiqueta(if (e.ptt) "TALKING" else "PTT", if (e.ptt) VERDE else Color.White)
-        Detalle(e.mensaje ?: "Hold to talk")
+        Etiqueta(if (e.ptt) tx(R.string.et_hablando) else "PTT", if (e.ptt) VERDE else Color.White)
+        Detalle(e.mensaje ?: tx(R.string.car_ptt_mantener))
     }
 }
 

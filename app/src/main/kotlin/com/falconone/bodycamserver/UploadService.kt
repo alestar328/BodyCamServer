@@ -231,7 +231,7 @@ class UploadService : IntentService("FalconUploadService") {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        startForeground(NOTIF_ID, buildNotification("Subiendo evidencia…"))
+        startForeground(NOTIF_ID, buildNotification(getString(R.string.not_subiendo)))
     }
 
     override fun onHandleIntent(intent: Intent?) {
@@ -311,7 +311,7 @@ class UploadService : IntentService("FalconUploadService") {
         val payload = payloadOf(incidentId)
         if (payload == null) {
             Log.e(TAG, "$incidentId: sin .fev que subir — se reintentará el cifrado en el próximo arranque")
-            notify("$incidentId pendiente de cifrar")
+            notify(getString(R.string.not_sin_cifrar, incidentId))
             return
         }
 
@@ -393,18 +393,18 @@ class UploadService : IntentService("FalconUploadService") {
         when {
             outcome.delivered && ChunkedUploader.falloDeIntegridad(outcome, payload.fingerprint) -> {
                 Log.e(TAG, "$incidentId: el servidor NO confirma el hash — revisar")
-                notify("$incidentId: hash no coincide")
+                notify(getString(R.string.not_hash, incidentId))
                 ProgresoSubida.cambiar(incidentId, ProgresoSubida.Situacion.FALLIDO, motivo = "integrity_failed")
             }
             outcome.delivered -> {
                 Log.d(TAG, "$incidentId entregado (${outcome.bytesSent / 1024} KB enviados)")
-                notify("$incidentId subido")
+                notify(getString(R.string.not_subido, incidentId))
                 ProgresoSubida.cambiar(incidentId, ProgresoSubida.Situacion.ENTREGADO, 100)
                 EvidenceRetention.purgeIncident(incidentId, outcome.receipt, payload.fingerprint)
             }
             cancelado() -> {
                 Log.w(TAG, "$incidentId: subida cancelada (${outcome.bytesSent / 1024} KB enviados)")
-                notify("$incidentId cancelado")
+                notify(getString(R.string.not_cancelado, incidentId))
                 ProgresoSubida.cambiar(incidentId, ProgresoSubida.Situacion.CANCELADO)
             }
             outcome.rejection != null -> {
@@ -412,17 +412,17 @@ class UploadService : IntentService("FalconUploadService") {
                 // La evidencia se queda en la unidad; el agente tiene que saberlo.
                 if (ChunkedUploader.rechazadoPorClave(outcome.rejection)) {
                     Log.e(TAG, "$incidentId sin entregar: el servidor no admite la clave de pruebas (key_rejected) — no se reintenta")
-                    notify("$incidentId — rechazado por la clave")
+                    notify(getString(R.string.not_rechazado_clave, incidentId))
                 } else {
                     Log.e(TAG, "$incidentId sin entregar: credencial rechazada (${outcome.rejection})")
-                    notify("$incidentId — sesión rechazada")
+                    notify(getString(R.string.not_sesion_rechazada, incidentId))
                 }
                 ProgresoSubida.cambiar(incidentId, ProgresoSubida.Situacion.RECHAZADO, motivo = outcome.rejection)
                 onRejected?.invoke(incidentId, outcome.rejection)
             }
             else -> {
                 Log.e(TAG, "$incidentId sin entregar: ${outcome.error}")
-                notify("$incidentId pendiente — se reanudará")
+                notify(getString(R.string.not_se_reanudara, incidentId))
                 // Agotó los reintentos: sigue en la unidad y se reanuda en el próximo
                 // arranque, token o apertura de la app. El teléfono lo ve como pendiente.
                 ProgresoSubida.cambiar(incidentId, ProgresoSubida.Situacion.FALLIDO,
@@ -511,7 +511,7 @@ class UploadService : IntentService("FalconUploadService") {
         }
         val sealed = PhotoEvidence.ensureSealed(photoId) ?: return
 
-        notify("$photoId — foto")
+        notify(getString(R.string.not_foto, photoId))
         val oficial = PhotoEvidence.oficialDe(photoId)
         val outcome = ChunkedUploader.upload(
             file = sealed.fev,
@@ -564,7 +564,7 @@ class UploadService : IntentService("FalconUploadService") {
         val plainSha = Transcriber.plainJson(incidentId)?.let { EvidenceCrypto.sha256(it) } ?: ""
         val sha = EvidenceCrypto.sha256(fev)
 
-        notify("$incidentId — transcripción")
+        notify(getString(R.string.not_transcripcion, incidentId))
         val outcome = ChunkedUploader.upload(
             file = fev,
             fingerprint = sha,
@@ -747,7 +747,7 @@ class UploadService : IntentService("FalconUploadService") {
 
     private fun buildNotification(text: String): Notification =
         Notification.Builder(this, NOTIF_CHANNEL)
-            .setContentTitle("FalconOne — Subida")
+            .setContentTitle(getString(R.string.not_subida_titulo))
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
             .build()

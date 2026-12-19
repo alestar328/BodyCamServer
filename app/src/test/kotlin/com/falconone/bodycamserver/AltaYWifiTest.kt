@@ -1,5 +1,8 @@
 package com.falconone.bodycamserver
 
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import com.falconone.bodycamserver.RedWifi.Seguridad
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -7,6 +10,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28], application = FalconApp::class)
 class AltaYWifiTest {
 
     // ── Alta por cable (16-dic) ───────────────────────────────────────────────
@@ -75,5 +80,11 @@ class AltaYWifiTest {
         assertEquals("Base  ›", textoFranjaWifi(EstadoCarrusel(wifi = true, red = "Base")))
         assertEquals("Off", textoFranjaWifi(EstadoCarrusel(wifi = false)))
         assertEquals("Saved: Base", textoQr(EscanerQrWifi.Fin.Guardada("Base")))
+    }
+
+    @Test fun `el estado del alta dice a la Pi si puede cortar la app`() {
+        assertEquals("SIN_ALTA\n", AltaPorCable.textoEstado(false, null, null))
+        assertEquals("SIN_ALTA OCUPADA recording\n", AltaPorCable.textoEstado(false, null, "recording"))
+        assertEquals("DADA_DE_ALTA BWC-7D6F\n", AltaPorCable.textoEstado(true, "BWC-7D6F", null))
     }
 }

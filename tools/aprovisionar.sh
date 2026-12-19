@@ -10,7 +10,10 @@
 #   0. comprobar que es una W1 (MODELOS, si se da);
 #   1. comprobar que no tiene cuentas (salvo la de contactos de fábrica, ver abajo) ni
 #      otro device owner: si no, el rol se rechaza;
-#   2. instalar el APK (adb install -r: sobre la app existente, sin borrar datos);
+#   2. instalar el APK (adb install -r: sobre la app existente, sin borrar datos). Si ya
+#      está ese mismo APK (sha256) no se reinstala, y si la unidad lleva una versión más
+#      nueva se deja: así se puede relanzar sobre una W1 ya aprovisionada a la que solo
+#      le falta el alta (16-dic);
 #   3. activar el servicio de accesibilidad (teclas físicas con la pantalla apagada);
 #   4. conceder los permisos (la app también lo hace sola al ser propietaria);
 #   5. dpm set-device-owner;
@@ -156,7 +159,26 @@ una() {
             a shell dumpsys device_policy | grep -qi "$PKG" || { fin FALLO 11 "ya tiene otro device owner"; return; }
         fi
 
-        a install -r "$APK" || { fin FALLO 12 "install"; return; }
+        # Reinstalar el MISMO APK mataría la app (y una grabación en curso): si el
+        # instalado es idéntico (sha256 del base.apk), no se toca. Si la unidad ya
+        # lleva una versión más nueva (se actualizó por el dock), se sigue sin
+        # instalar: el alta y lo demás valen igual.
+        local apk_unidad sha_unidad sha_local salida
+        apk_unidad=$(a shell pm path "$PKG" 2>/dev/null | tr -d '\r' | sed -n 's/^package://p' | head -1)
+        sha_unidad=$([ -n "$apk_unidad" ] && a shell sha256sum "$apk_unidad" 2>/dev/null | tr -d '\r' | cut -d' ' -f1)
+        sha_local=$(sha256sum "$APK" | cut -d' ' -f1)
+        if [ -n "$sha_unidad" ] && [ "$sha_unidad" = "$sha_local" ]; then
+            echo "app ya instalada con este mismo APK: no se reinstala"
+        else
+            salida=$(a install -r "$APK" 2>&1); echo "$salida"
+            if ! echo "$salida" | grep -q "^Success"; then
+                if [ -n "$apk_unidad" ] && echo "$salida" | grep -q "INSTALL_FAILED_VERSION_DOWNGRADE"; then
+                    echo "la unidad ya lleva una versión más nueva: se deja"
+                else
+                    fin FALLO 12 "install"; return
+                fi
+            fi
+        fi
         a shell dumpsys package "$PKG" | grep -q "DEBUGGABLE" && depurable=si || depurable=no
 
         a shell settings put secure enabled_accessibility_services "$ACCESIBILIDAD"

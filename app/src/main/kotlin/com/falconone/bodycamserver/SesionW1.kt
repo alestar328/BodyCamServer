@@ -63,7 +63,7 @@ object SesionW1 {
         val a = activa ?: return null
         if (reloj() <= a.hastaElapsed) return a
         Log.i(TAG, "la sesión de ${a.oficial.userId} ha caducado")
-        cerrarLocal("Session expired. Sign in again")
+        cerrarLocal(tx(R.string.ses_caducada))
         return null
     }
 
@@ -181,7 +181,7 @@ object SesionW1 {
      */
     internal fun cerrarAlCargar(debug: Boolean, adbActivo: Boolean): Boolean = !(debug && adbActivo)
 
-    const val CERRADA_AL_CARGAR = "Signed out: bodycam on charge"
+    val CERRADA_AL_CARGAR: String get() = tx(R.string.ses_cerrada_al_cargar)
 
     /** La W1 se ha enchufado o puesto en el dock. Hace red: en el hilo que llama no. */
     fun alEnchufar(context: Context) {
@@ -206,7 +206,7 @@ object SesionW1 {
     fun rechazado(token: String) {
         if (activa?.token != token) return
         Log.w(TAG, "el backend rechaza la sesión propia")
-        cerrarLocal("Signed out by Nexus. Sign in again")
+        cerrarLocal(tx(R.string.ses_cerrada_por_nexus))
     }
 
     /**
@@ -227,9 +227,9 @@ object SesionW1 {
 
     // ── Textos de pantalla (tabla de §4.6) ───────────────────────────────────
 
-    const val SIN_RED = "No connection. Recording still works"
-    const val UNIDAD_NO_ACTIVA = "This bodycam is not active"
-    const val GENERICO = "Sign-in failed. Try again"
+    val SIN_RED: String get() = tx(R.string.ses_sin_red)
+    val UNIDAD_NO_ACTIVA: String get() = tx(R.string.ses_no_activa)
+    val GENERICO: String get() = tx(R.string.ses_generico)
 
     internal fun mensaje(r: Http): String {
         val j = r.json
@@ -237,19 +237,19 @@ object SesionW1 {
         return when (code) {
             "bad_credentials" -> {
                 val quedan = j?.optInt("attempts_left", -1) ?: -1
-                if (quedan >= 0) "Wrong badge or PIN ($quedan left)" else "Wrong badge or PIN"
+                if (quedan >= 0) tx(R.string.ses_credenciales_quedan, quedan) else tx(R.string.ses_credenciales)
             }
             "pin_locked" -> {
                 val s = j?.optLong("retry_after_s", 0L) ?: 0L
                 val min = ((s + 59) / 60).coerceAtLeast(1)
-                "PIN locked. Try again in $min min"
+                tx(R.string.ses_pin_bloqueado, min.toInt())
             }
-            "pin_not_set" -> "No bodycam PIN. Set it in the phone app or ask your admin"
-            "profile_suspended", "profile_revoked", "insufficient_scope" -> "This user cannot record"
+            "pin_not_set" -> tx(R.string.ses_sin_pin)
+            "profile_suspended", "profile_revoked", "insufficient_scope" -> tx(R.string.ses_no_puede_grabar)
             "peripheral_not_enrolled", "peripheral_revoked", "device_decommissioned", "device_quarantined" ->
                 UNIDAD_NO_ACTIVA
-            "unit_throttled" -> "Too many attempts. Wait 15 min"
-            else -> if (r.codigo == 429) "Too many attempts. Wait 15 min" else GENERICO
+            "unit_throttled" -> tx(R.string.ses_demasiados)
+            else -> if (r.codigo == 429) tx(R.string.ses_demasiados) else GENERICO
         }
     }
 

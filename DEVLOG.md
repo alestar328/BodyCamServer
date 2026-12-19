@@ -3098,3 +3098,65 @@ Respuesta de Nexus: en producción el secreto de enrolamiento está vacío, así
   - `actualizar/resultado.txt`: OK (lo escribe `alArrancar` en la versión nueva, por la marca privada `actualizacion_dock`), RECHAZADO o PENDIENTE, con MediaScanner.
 - Tests: `ActualizacionDockTest` (5). 251 tests, 0 fallos. Release 1.6 (7) con SHA-256 a4739d1d….
 - Formato confirmado a Nexus. Solo existe desde la 1.6: la W1 de pruebas (1.4) sigue necesitando reset y aprovisionar.
+
+## 2026-12-16 (8) — La W1 de pruebas (1.4 release) no deja entrar ni formatear: diagnóstico
+
+- **Login con placa y PIN imposible por dos motivos:** sin wifi guardada, no llega a Nexus («No connection»); y sin alta, el reto no se puede firmar con un certificado emitido, así que Nexus la rechazaría igualmente («This bodycam is not active»).
+- **No hay botón de formateo:** el de superadmin no está programado (propuesta sin decidir). Ajustes está fuera del quiosco, y la política DISALLOW_FACTORY_RESET bloquea el restablecimiento de Android.
+- **Única salida:** el borrado desde **recovery** (botones físicos con la unidad apagada), que está por debajo de Android y no lo bloquean las políticas. No conocemos la combinación de la W1: preguntar a YIMAO. Sin cuenta de Google no hay bloqueo FRP después.
+- Con la 1.6 este callejón no se da: sin alta deja adb abierto, el wifi se añade por QR y se actualiza por el dock.
+
+- 16-dic: el usuario pidió formatearla «como sea» (OK explícito para borrar INC_000001). El recovery no le funciona. En este PC la W1 sale solo como MTP (VID_1782&PID_4001, serie 30393016471440), sin adb. La 1.4 no tiene ninguna orden por BT ni por fichero para wifi, alta o borrado. **Desde aquí no se puede formatear.** Quedan dos vías del fabricante: la combinación de recovery o el modo descarga de Unisoc (ResearchDownload/UpgradeDownload con el .pac oficial). Ambas hay que pedirlas a YIMAO. No se descarga firmware de terceros.
+
+- 16-dic: firmware encontrado: `C:/Users/lilia/Desktop/AeriaOne/YIMAO_C16_TFT_PIX64-user-native_SHARKLE_9_LL_SIN.pac` (3,9 GB, BP_R1.0.0, producto YIMAO_C16_TFT_PIX64; 35 imágenes, entre ellas system, vendor, userdata, prodnv, phasecheck y recovery). Cuadra con la W1 (SC9832e = SHARKLE, Android 9, user, YIMAO). En este PC NO están ResearchDownload/UpgradeDownload ni los drivers SPRD/Unisoc; solo `Downloads/UNISOC NPI Download User Guide V3.0.pdf`. Faltan la herramienta y el driver (pedirlos a YIMAO; si no van firmados, Smart App Control puede bloquearlos y NO se desactiva) y el botón del modo descarga. Al cargar: no borrar ProdNV/PhaseCheck (calibración e IMEI).
+
+## 2026-12-16 (9) — Reinicio y borrado de fábrica desde Nexus: encargado
+
+- El usuario aprueba que Nexus pueda ordenar a la W1 un reinicio y un borrado de fábrica.
+- La orden va firmada y llega por el móvil (`DEVICE_CMD`) o por un GET directo. La W1 manda un acuse por cada orden.
+- El borrado se rechaza si hay evidencia sin subir, salvo que se fuerce con doble confirmación.
+- Solo funciona en una W1 dada de alta y con la app como propietaria. Tras el borrado vuelve al servicio por el dock.
+- Encargado a aeria-nexus-fd, que redacta el contrato. La W1 lo programa cuando exista.
+- Caso aparte: la W1 de un compañero, con la 1.4 debug, sin alta y sin red. Solo se puede arreglar por cable con `aprovisionar.sh` y la 1.6 debug (misma clave debug, o compilarla en el PC donde se compiló la 1.4). La 1.4 no se actualiza por el teléfono.
+
+## 2026-12-16 (10) — aprovisionar.sh se puede relanzar sobre una W1 ya aprovisionada
+
+- Nexus ya acepta el alta con una clave nxk_ con el permiso device.enroll. Lo tiene en local, sin desplegar.
+- La Pi relanzará `aprovisionar.sh` si la W1 está en SIN_ALTA.
+- Cambio en la instalación:
+  - si el base.apk de la unidad tiene el mismo sha256 que el APK, no se reinstala (reinstalar mataría la app);
+  - si la unidad lleva una versión más nueva (INSTALL_FAILED_VERSION_DOWNGRADE), se deja y sigue. Antes daba FALLO 12.
+- md5 nuevo: bd933477966ede137f71ea28fc3f8a8e.
+- Riesgo pendiente: el alta hace `am force-stop`, y si la W1 está grabando en el dock mata la grabación. Propuesta para la siguiente versión: publicar el estado de grabación en alta/estado para que la Pi espere.
+- Hecho en develop para la siguiente versión: `alta/estado` = `SIN_ALTA OCUPADA <recording|sos|live|ptt|closing>` mientras no se puede cortar la app (`AltaPorCable.textoEstado`). Se reescribe al arrancar y cada 15 s con el USB puesto, solo si cambia. La Pi relanzará el alta únicamente con `SIN_ALTA` a secas. Aviso a Nexus: `dumpsys media.camera` no sirve porque el pre-roll mantiene la cámara siempre abierta. 252 tests, 0 fallos.
+
+## 2026-12-16 (11) — Barra del sistema y Ajustes dentro del kiosco (etapa de pruebas)
+
+- Pedido del usuario: volver a tener la barra superior para entrar en Ajustes «al menos en esta etapa».
+- Nuevo `BuildConfig.BARRA_SISTEMA`, `true` por defecto. Para producción se pone `BARRA_SISTEMA=false` en local.properties.
+- Con la barra activada, `aplicarPoliticas`:
+  - no desactiva la barra de estado;
+  - el anclaje admite notificaciones, información del sistema e inicio, además del menú de apagado;
+  - `com.android.settings` puede abrirse anclado, e inicio devuelve a la app porque es el lanzador.
+- Se aplica en cada arranque de la app, así que volver a cerrarlo no exige el cable.
+- Siguen en pie las restricciones: borrado de fábrica, hora, fuentes desconocidas, usuarios y modo seguro.
+- 253 tests, 0 fallos. Sin probar en la W1 ni instalar.
+
+## 2026-12-19 — Idioma del aparato: diagnóstico (sin cambios)
+
+- Lo pide el usuario a través del móvil: las dos apps en el idioma del aparato.
+- En la W1 no se fuerza ningún idioma. Los textos (unos 80-100 visibles) están en inglés en el código, y algunas notificaciones están en español. La única hora en pantalla es HH:mm.
+- Propuesta: el rótulo quemado del vídeo, que es evidencia, en un idioma fijo.
+- El idioma del sistema solo se puede cambiar desde Ajustes con BARRA_SISTEMA (develop).
+- Falta la lista de idiomas.
+
+## 2026-12-19 (2) — La W1 en el idioma del aparato (plan común con el móvil)
+
+- Confirmado por el usuario a través del móvil. Los textos de pantalla pasan a `res/values/strings.xml` (inglés, por defecto, unos 95) y `values-es/strings.xml`. No se fuerza ningún idioma.
+- `Textos.kt`: `tx(R.string.x, args)` con el contexto de la app.
+- Cubre carrusel, login (§4.6), «Send to the server?», avisos, línea de subida, enlace y notificaciones (las que estaban en español quedan en inglés por defecto y en español en values-es).
+- El color de la línea de subida se decide ahora por `ProgresoSubida.situacionVisible()`, no comparando el texto.
+- Fuera del cambio: VideoStamper (evidencia), Rsp.error, nombres de fichero, ISO y HH:mm. Las etiquetas cortas (REC, STOP, ON/OFF, SOS, PTT, BT, WIFI…) se quedan iguales en español.
+- Tests: `isIncludeAndroidResources`; AltaYWifiTest y CarruselBotonesTest pasan a Robolectric; IdiomaTest nuevo (en, es y fr → en). 256 tests, 0 fallos; lintVitalRelease OK.
+- Ojo: MissingTranslation es error en release, así que cada values-xx nuevo debe traer todas las cadenas.
+- Las cadenas con dobles espacios van entre comillas en el XML.

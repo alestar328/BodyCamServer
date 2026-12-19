@@ -91,7 +91,7 @@ class RecordingActivity : ComponentActivity() {
          * que no paró.
          */
         internal fun textoContador(totalS: Long, postRollS: Int): String =
-            if (postRollS > 0) String.format(Locale.US, "■ STOP IN %ds", postRollS)
+            if (postRollS > 0) tx(R.string.rec_para_en, postRollS)
             else String.format(Locale.US, "● REC  %02d:%02d:%02d", totalS / 3600, (totalS / 60) % 60, totalS % 60)
 
         /** Fin de la post-grabación en curso (elapsedRealtime), o 0 si no hay. */
@@ -1097,7 +1097,7 @@ class RecordingActivity : ComponentActivity() {
             cerrar = { finalizeIncidentAsync(id, armedAtMillis, triggerMillis, stopped) },
             avisar = {
                 Log.e(TAG, "$id: sin marca de «no subir» — no se cierra, se conserva todo")
-                mostrarAviso("$id not closed.\nIt is kept on this unit. Report it.")
+                mostrarAviso(tx(R.string.rec_no_cerrado, id))
             },
         )
 
@@ -1245,7 +1245,7 @@ class RecordingActivity : ComponentActivity() {
                    else "Prompt → NO, $id no se sube hasta reactivarlo")
         if (send) {
             if (NoSubir.permitir(id)) UploadService.encolar(applicationContext, id)
-            else mostrarAviso("$id will not be sent.\nIt is kept on this unit. Report it.")
+            else mostrarAviso(tx(R.string.rec_no_se_envia, id))
         }
         // Si el servicio sigue armado la activity continúa (es el anillo); si no,
         // ya no queda nada que hacer aquí.

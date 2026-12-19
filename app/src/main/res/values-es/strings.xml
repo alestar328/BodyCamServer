@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Español (19-dic-2026). Lo que no está aquí sale en inglés (values/strings.xml). -->
+<resources>
+    <string name="accessibility_description">FalconOne captura los botones físicos de la cámara para iniciar y detener la grabación sin tocar la pantalla.</string>
+
+    <!-- Iguales que en inglés a propósito: etiquetas cortas de la unidad. -->
+    <string name="et_on">ON</string>
+    <string name="et_off">OFF</string>
+    <string name="et_auto">AUTO</string>
+    <string name="et_rec">REC</string>
+    <string name="et_stop">STOP</string>
+    <string name="et_luz">LUZ %1$s</string>
+    <string name="et_telefono">TELÉFONO</string>
+    <string name="et_sesion_iniciada">EN SESIÓN</string>
+    <string name="et_iniciar_sesion">ENTRAR</string>
+    <string name="et_hablando">HABLANDO</string>
+
+    <string name="car_no_con_camara">No disponible con la cámara encendida</string>
+    <string name="car_linterna_no">Linterna no disponible</string>
+    <string name="car_bt_no">El Bluetooth no respondió</string>
+    <string name="car_wifi_no">El wifi no respondió</string>
+    <string name="car_conectando">Conectando a %1$s</string>
+    <string name="car_qr_guardada">Guardada: %1$s</string>
+    <string name="car_qr_fallo">No se pudo guardar %1$s</string>
+    <string name="car_qr_no_wifi">Ese QR no es de una red wifi</string>
+    <string name="car_qr_sin_camara">La cámara no está lista</string>
+    <string name="car_qr_agotado">No se encontró ningún QR</string>
+    <string name="car_qr_cancelado">QR cancelado</string>
+    <string name="car_franja_escaneando">"Enseña el QR del wifi  ✕"</string>
+    <string name="car_franja_anadir">"Añadir por QR  ›"</string>
+    <string name="car_franja_apagado">Apagado</string>
+    <string name="car_sin_sesion">Sin sesión iniciada</string>
+    <string name="car_toca_parar">Toca para parar</string>
+    <string name="car_toca_grabar">Toca para grabar</string>
+    <string name="car_toca_cambiar">Toca para cambiar</string>
+    <string name="car_ir_ciclo">Toca: auto → on → off</string>
+    <string name="car_sin_telefono">Sin teléfono</string>
+    <string name="car_toca_encender">Toca para encender</string>
+    <string name="car_placa_y_pin">Placa y PIN</string>
+    <string name="car_sos_parar">Mantén 2 s para parar</string>
+    <string name="car_sos_mantener">Mantén 2 s</string>
+    <string name="car_ptt_mantener">Mantén para hablar</string>
+
+    <string name="log_placa">Número de placa: %1$s</string>
+    <string name="log_entrando">Entrando…</string>
+    <string name="log_cerrar_sesion">Cerrar sesión</string>
+    <string name="log_atras">Atrás</string>
+    <string name="ses_caducada">La sesión ha caducado. Vuelve a entrar</string>
+    <string name="ses_cerrada_al_cargar">Sesión cerrada: bodycam cargando</string>
+    <string name="ses_cerrada_por_nexus">Nexus ha cerrado la sesión. Vuelve a entrar</string>
+    <string name="ses_sin_red">Sin conexión. Se puede seguir grabando</string>
+    <string name="ses_no_activa">Esta bodycam no está activa</string>
+    <string name="ses_generico">No se pudo entrar. Inténtalo otra vez</string>
+    <string name="ses_credenciales_quedan">Placa o PIN incorrectos (quedan %1$d)</string>
+    <string name="ses_credenciales">Placa o PIN incorrectos</string>
+    <string name="ses_pin_bloqueado">PIN bloqueado. Prueba en %1$d min</string>
+    <string name="ses_sin_pin">Sin PIN de bodycam. Créalo en la app del móvil o pídelo a tu administrador</string>
+    <string name="ses_no_puede_grabar">Este usuario no puede grabar</string>
+    <string name="ses_demasiados">Demasiados intentos. Espera 15 min</string>
+
+    <string name="rec_para_en">■ PARA EN %1$ds</string>
+    <string name="rec_agente">Agente: %1$s</string>
+    <string name="rec_rango">Rango: %1$s</string>
+    <string name="rec_placa">Placa: %1$s</string>
+    <string name="rec_enviar">¿Enviar al servidor?</string>
+    <string name="rec_si">Sí</string>
+    <string name="rec_no">No</string>
+    <string name="rec_sin_respuesta">Sin respuesta en %1$d s = No</string>
+    <string name="rec_no_cerrado">%1$s no se ha cerrado.\nSe guarda en esta unidad. Avisa de ello.</string>
+    <string name="rec_no_se_envia">%1$s no se enviará.\nSe guarda en esta unidad. Avisa de ello.</string>
+
+    <string name="pan_sin_conexion">Sin conexión</string>
+    <string name="pan_esperando">Esperando</string>
+    <string name="pan_conectado">Conectado</string>
+
+    <string name="sub_guardando">GUARDANDO</string>
+    <string name="sub_subiendo">SUBIENDO %1$d%%</string>
+    <string name="sub_sin_red">SIN RED %1$d%%</string>
+    <string name="sub_pausa">EN PAUSA %1$d%%</string>
+    <string name="sub_bateria">BATERÍA BAJA %1$d%%</string>
+    <string name="sub_subido">SUBIDO</string>
+    <string name="sub_cancelado">CANCELADO</string>
+    <string name="sub_rechazado">SUBIDA RECHAZADA</string>
+    <string name="sub_pendiente">SUBIDA PENDIENTE</string>
+
+    <string name="not_esperando">Esperando conexión…</string>
+    <string name="not_telefono">Teléfono conectado: %1$s</string>
+    <string name="not_subida_titulo">FalconOne — Subida</string>
+    <string name="not_subiendo">Subiendo evidencia…</string>
+    <string name="not_sin_cifrar">%1$s pendiente de cifrar</string>
+    <string name="not_foto">%1$s — foto</string>
+    <string name="not_transcripcion">%1$s — transcripción</string>
+    <string name="not_hash">%1$s: el hash no coincide</string>
+    <string name="not_subido">%1$s subido</string>
+    <string name="not_cancelado">%1$s cancelado</string>
+    <string name="not_rechazado_clave">%1$s — rechazado por la clave</string>
+    <string name="not_sesion_rechazada">%1$s — sesión rechazada</string>
+    <string name="not_se_reanudara">%1$s pendiente — se reanudará</string>
+</resources>

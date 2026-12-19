@@ -75,7 +75,7 @@ class TecladoLogin {
 
     /** Lo que se ve arriba: la placa tal cual, el PIN en puntos. */
     fun pantalla(): String = when (paso) {
-        Paso.PLACA -> "Badge number: $placa"
+        Paso.PLACA -> tx(R.string.log_placa, placa)
         Paso.PIN -> "PIN: " + "●".repeat(pin.length) + "○".repeat(LARGO_PIN - pin.length)
     }
 
@@ -154,7 +154,7 @@ class LoginActivity : ComponentActivity() {
 
     private fun enviar() {
         ocupado = true
-        mensaje = "Signing in…"
+        mensaje = tx(R.string.log_entrando)
         val placa = teclado.placa
         val pin = teclado.pin
         val app = applicationContext
@@ -253,7 +253,7 @@ class LoginActivity : ComponentActivity() {
                     .clickable { if (!ocupado) salir() },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(if (ocupado) "…" else "Sign out", color = Color.White, fontSize = 24.dp.asFixedSp(),
+                Text(if (ocupado) "…" else tx(R.string.log_cerrar_sesion), color = Color.White, fontSize = 24.dp.asFixedSp(),
                     fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(6.dp))
@@ -262,7 +262,7 @@ class LoginActivity : ComponentActivity() {
                     .clickable { finish() },
                 contentAlignment = Alignment.Center,
             ) {
-                Text("Back", color = Color.White, fontSize = 24.dp.asFixedSp(), fontWeight = FontWeight.Bold)
+                Text(tx(R.string.log_atras), color = Color.White, fontSize = 24.dp.asFixedSp(), fontWeight = FontWeight.Bold)
             }
         }
     }

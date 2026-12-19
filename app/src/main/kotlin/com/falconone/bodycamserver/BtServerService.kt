@@ -424,7 +424,7 @@ class BtServerService : Service() {
         FileServerService.start()
         acquireWakeLock()
         createNotificationChannel()
-        startForeground(NOTIF_ID, buildNotification("Esperando conexión…"))
+        startForeground(NOTIF_ID, buildNotification(getString(R.string.not_esperando)))
         // Si Agora pierde la captura, el PTT se cierra solo: hay que decírselo al
         // teléfono para que no siga mostrando el micro abierto.
         LivestreamService.onPttDropped = { motivo ->
@@ -544,7 +544,7 @@ class BtServerService : Service() {
                 ss = adapter.listenUsingInsecureRfcommWithServiceRecord(SERVICE_NAME, FALCON_UUID)
                 serverSocket = ss
                 Log.d(TAG, "Waiting for client connection…")
-                updateNotification("Esperando conexión…")
+                updateNotification(getString(R.string.not_esperando))
 
                 val socket = ss.accept()
 
@@ -559,7 +559,7 @@ class BtServerService : Service() {
                 // GNSS solo con teléfono: el STATUS que lleva la posición solo sale entonces.
                 android.os.Handler(android.os.Looper.getMainLooper()).post { PosicionGnss.arrancar(applicationContext) }
                 Log.d(TAG, "Client connected: ${device.address}")
-                updateNotification("Teléfono conectado: $connectedClient")
+                updateNotification(getString(R.string.not_telefono, connectedClient))
                 LedSignals.refresh()
                 handleClient(socket)
             } catch (e: IOException) {
@@ -620,7 +620,7 @@ class BtServerService : Service() {
             // Sin teléfono nadie mira el visor: se libera la cámara para no
             // drenar batería. Si el enlace vuelve, el teléfono lo reabre.
             PreviewController.stop()
-            updateNotification("Esperando conexión…")
+            updateNotification(getString(R.string.not_esperando))
             LedSignals.refresh()
         }
     }

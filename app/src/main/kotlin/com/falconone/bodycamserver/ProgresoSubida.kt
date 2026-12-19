@@ -121,18 +121,21 @@ object ProgresoSubida {
     fun textoPantalla(ahoraMs: Long = SystemClock.elapsedRealtime()): String? =
         textoPantalla(actual, ahoraMs)
 
+    /** La situación de lo que se ve (para el color: el texto va en el idioma del aparato). */
+    fun situacionVisible(): Situacion? = actual?.situacion
+
     internal fun textoPantalla(e: Estado?, ahoraMs: Long): String? = when (e?.situacion) {
         null -> null
-        Situacion.CERRANDO -> "SAVING"
-        Situacion.SUBIENDO -> "UPLOAD ${e.porcentaje}%"
-        Situacion.REINTENTANDO -> "NO NETWORK ${e.porcentaje}%"
-        Situacion.EN_PAUSA -> "PAUSED ${e.porcentaje}%"
-        Situacion.ESPERANDO_CARGA -> "LOW BATT ${e.porcentaje}%"
-        Situacion.ENTREGADO -> "UPLOADED".takeIf { ahoraMs - e.desdeMs < FINAL_VISIBLE_MS }
-        Situacion.CANCELADO -> "CANCELLED".takeIf { ahoraMs - e.desdeMs < FINAL_VISIBLE_MS }
+        Situacion.CERRANDO -> tx(R.string.sub_guardando)
+        Situacion.SUBIENDO -> tx(R.string.sub_subiendo, e.porcentaje)
+        Situacion.REINTENTANDO -> tx(R.string.sub_sin_red, e.porcentaje)
+        Situacion.EN_PAUSA -> tx(R.string.sub_pausa, e.porcentaje)
+        Situacion.ESPERANDO_CARGA -> tx(R.string.sub_bateria, e.porcentaje)
+        Situacion.ENTREGADO -> tx(R.string.sub_subido).takeIf { ahoraMs - e.desdeMs < FINAL_VISIBLE_MS }
+        Situacion.CANCELADO -> tx(R.string.sub_cancelado).takeIf { ahoraMs - e.desdeMs < FINAL_VISIBLE_MS }
         // Estos se quedan: el vídeo sigue en la unidad sin entregar y el agente tiene que saberlo.
-        Situacion.RECHAZADO -> "UPLOAD REJECTED"
-        Situacion.FALLIDO -> "UPLOAD PENDING"
+        Situacion.RECHAZADO -> tx(R.string.sub_rechazado)
+        Situacion.FALLIDO -> tx(R.string.sub_pendiente)
     }
 
     /** Motivo de un fallo de red o del servidor, en el formato corto del contrato. */

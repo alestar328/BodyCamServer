@@ -1,4 +1,112 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Textos que ve el agente en la W1 (19-dic-2026). Inglés por defecto; cada idioma va en
+  values-xx y Android elige según el aparato. Sin traducción, sale el inglés.
+  NO van aquí: el rótulo quemado en el vídeo (VideoStamper, evidencia, siempre en inglés),
+  el protocolo BT (Rsp.error), los nombres de fichero ni las fechas ISO.
+  Las etiquetas cortas de la unidad (REC, STOP, SOS, PTT, BT, WIFI, IR, BAT, LOGIN, ON, OFF,
+  AUTO, OK) se dejan aquí para poder traducirlas; values-es las repite iguales.
+-->
 <resources>
-    <string name="accessibility_description">FalconOne captura los botones físicos de la cámara para iniciar/detener grabación sin tocar la pantalla.</string>
+    <string name="accessibility_description">FalconOne captures the camera\'s physical buttons to start and stop recording without touching the screen.</string>
+
+    <!-- Etiquetas cortas -->
+    <string name="et_on">ON</string>
+    <string name="et_off">OFF</string>
+    <string name="et_auto">AUTO</string>
+    <string name="et_rec">REC</string>
+    <string name="et_stop">STOP</string>
+    <string name="et_luz">LIGHT %1$s</string>
+    <string name="et_telefono">PHONE</string>
+    <string name="et_sesion_iniciada">SIGNED IN</string>
+    <string name="et_iniciar_sesion">SIGN IN</string>
+    <string name="et_hablando">TALKING</string>
+
+    <!-- Carrusel de botones -->
+    <string name="car_no_con_camara">Not available while the camera is on</string>
+    <string name="car_linterna_no">Flashlight not available</string>
+    <string name="car_bt_no">Bluetooth did not respond</string>
+    <string name="car_wifi_no">Wifi did not respond</string>
+    <string name="car_conectando">Connecting to %1$s</string>
+    <string name="car_qr_guardada">Saved: %1$s</string>
+    <string name="car_qr_fallo">Could not save %1$s</string>
+    <string name="car_qr_no_wifi">That QR is not a Wi-Fi network</string>
+    <string name="car_qr_sin_camara">Camera not ready</string>
+    <string name="car_qr_agotado">No QR found</string>
+    <string name="car_qr_cancelado">QR cancelled</string>
+    <string name="car_franja_escaneando">"Show Wi-Fi QR  ✕"</string>
+    <string name="car_franja_anadir">"Add by QR  ›"</string>
+    <string name="car_franja_apagado">Off</string>
+    <string name="car_sin_sesion">No session initialized</string>
+    <string name="car_toca_parar">Tap to stop</string>
+    <string name="car_toca_grabar">Tap to record</string>
+    <string name="car_toca_cambiar">Tap to switch</string>
+    <string name="car_ir_ciclo">Tap: auto → on → off</string>
+    <string name="car_sin_telefono">No phone</string>
+    <string name="car_toca_encender">Tap to switch on</string>
+    <string name="car_placa_y_pin">Badge and PIN</string>
+    <string name="car_sos_parar">Hold 2 s to stop</string>
+    <string name="car_sos_mantener">Hold 2 s</string>
+    <string name="car_ptt_mantener">Hold to talk</string>
+
+    <!-- Login de la W1 (placa y PIN) -->
+    <string name="log_placa">Badge number: %1$s</string>
+    <string name="log_entrando">Signing in…</string>
+    <string name="log_cerrar_sesion">Sign out</string>
+    <string name="log_atras">Back</string>
+    <string name="ses_caducada">Session expired. Sign in again</string>
+    <string name="ses_cerrada_al_cargar">Signed out: bodycam on charge</string>
+    <string name="ses_cerrada_por_nexus">Signed out by Nexus. Sign in again</string>
+    <string name="ses_sin_red">No connection. Recording still works</string>
+    <string name="ses_no_activa">This bodycam is not active</string>
+    <string name="ses_generico">Sign-in failed. Try again</string>
+    <string name="ses_credenciales_quedan">Wrong badge or PIN (%1$d left)</string>
+    <string name="ses_credenciales">Wrong badge or PIN</string>
+    <string name="ses_pin_bloqueado">PIN locked. Try again in %1$d min</string>
+    <string name="ses_sin_pin">No bodycam PIN. Set it in the phone app or ask your admin</string>
+    <string name="ses_no_puede_grabar">This user cannot record</string>
+    <string name="ses_demasiados">Too many attempts. Wait 15 min</string>
+
+    <!-- Grabación -->
+    <string name="rec_para_en">■ STOP IN %1$ds</string>
+    <string name="rec_agente">Officer: %1$s</string>
+    <string name="rec_rango">Rank: %1$s</string>
+    <string name="rec_placa">Badge: %1$s</string>
+    <string name="rec_enviar">Send to the server?</string>
+    <string name="rec_si">Yes</string>
+    <string name="rec_no">No</string>
+    <string name="rec_sin_respuesta">No answer in %1$d s = No</string>
+    <string name="rec_no_cerrado">%1$s not closed.\nIt is kept on this unit. Report it.</string>
+    <string name="rec_no_se_envia">%1$s will not be sent.\nIt is kept on this unit. Report it.</string>
+
+    <!-- Pantalla principal -->
+    <string name="pan_sin_conexion">Offline</string>
+    <string name="pan_esperando">Waiting</string>
+    <string name="pan_conectado">Connected</string>
+
+    <!-- Subida del último vídeo -->
+    <string name="sub_guardando">SAVING</string>
+    <string name="sub_subiendo">UPLOAD %1$d%%</string>
+    <string name="sub_sin_red">NO NETWORK %1$d%%</string>
+    <string name="sub_pausa">PAUSED %1$d%%</string>
+    <string name="sub_bateria">LOW BATT %1$d%%</string>
+    <string name="sub_subido">UPLOADED</string>
+    <string name="sub_cancelado">CANCELLED</string>
+    <string name="sub_rechazado">UPLOAD REJECTED</string>
+    <string name="sub_pendiente">UPLOAD PENDING</string>
+
+    <!-- Notificaciones -->
+    <string name="not_esperando">Waiting for connection…</string>
+    <string name="not_telefono">Phone connected: %1$s</string>
+    <string name="not_subida_titulo">FalconOne — Upload</string>
+    <string name="not_subiendo">Uploading evidence…</string>
+    <string name="not_sin_cifrar">%1$s pending encryption</string>
+    <string name="not_foto">%1$s — photo</string>
+    <string name="not_transcripcion">%1$s — transcript</string>
+    <string name="not_hash">%1$s: hash mismatch</string>
+    <string name="not_subido">%1$s uploaded</string>
+    <string name="not_cancelado">%1$s cancelled</string>
+    <string name="not_rechazado_clave">%1$s — rejected by the key</string>
+    <string name="not_sesion_rechazada">%1$s — session rejected</string>
+    <string name="not_se_reanudara">%1$s pending — will resume</string>
 </resources>
